@@ -1,0 +1,90 @@
+package com.akshat.staffregister.ui.attendance
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.akshat.staffregister.AppContainer
+import com.akshat.staffregister.core.Dates
+import com.akshat.staffregister.domain.model.AttendanceStatus
+import com.akshat.staffregister.domain.model.Half
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class AttendanceRow(
+    val employeeId: String,
+    val name: String,
+    val first: AttendanceStatus?,
+    val second: AttendanceStatus?,
+    val wageSet: Boolean
+)
+
+data class AttendanceUiState(
+    val date: String,
+    val rows: List<AttendanceRow>,
+    val isLoading: Boolean
+) {
+    val isToday: Boolean get() = date >= Dates.today()
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AttendanceViewModel(private val container: AppContainer) : ViewModel() {
+
+    private val employees = container.employeeRepository
+    private val attendance = container.attendanceRepository
+    private val selectedDate = MutableStateFlow(Dates.today())
+
+    val uiState: StateFlow<AttendanceUiState> = selectedDate.flatMapLatest { date ->
+        combine(
+            employees.activeEmployees,
+            attendance.observeForDate(date),
+            employees.observeEmployeeIdsWithWage()
+        ) { emps, records, withWage ->
+            val byEmployee = records.associateBy { it.employeeId }
+            AttendanceUiState(
+                date = date,
+                rows = emps.map { e ->
+                    val r = byEmployee[e.id]
+                    AttendanceRow(e.id, e.name, r?.firstHalf, r?.secondHalf, e.id in withWage)
+                },
+                isLoading = false
+            )
+        }
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        AttendanceUiState(selectedDate.value, emptyList(), true)
+    )
+
+    init {
+        // The employee calendar can ask the register to open a specific date.
+        viewModelScope.launch {
+            container.attendanceDateRequest.collect { requested ->
+                if (requested != null) {
+                    setDate(requested)
+                    container.attendanceDateRequest.value = null
+                }
+            }
+        }
+    }
+
+    /** Future dates are not a normal workflow, so they are ignored. */
+    fun setDate(date: String) {
+        if (date <= Dates.today()) selectedDate.value = date
+    }
+
+    fun shiftDay(days: Long) = setDate(Dates.shift(selectedDate.value, days))
+
+    fun setStatus(employeeId: String, half: Half, status: AttendanceStatus?) {
+        val date = selectedDate.value
+        viewModelScope.launch { attendance.setStatus(employeeId, date, half, status) }
+    }
+
+    fun addEmployee(name: String, dailyWagePaise: Long?, notes: String?) {
+        viewModelScope.launch { employees.addEmployee(name, dailyWagePaise, notes) }
+    }
+}

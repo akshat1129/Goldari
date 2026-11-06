@@ -1,0 +1,130 @@
+package com.akshat.staffregister.ui.ledger
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.akshat.staffregister.domain.model.DayStatus
+import com.akshat.staffregister.ui.common.AttendanceColors
+import java.time.YearMonth
+
+@Composable
+fun MonthCalendar(
+    month: YearMonth,
+    statuses: Map<String, DayStatus>,
+    today: String,
+    onDateClick: (String) -> Unit
+) {
+    val lead = month.atDay(1).dayOfWeek.value - 1 // Monday = 0
+    val days = month.lengthOfMonth()
+    val totalCells = ((lead + days + 6) / 7) * 7
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            listOf("M", "T", "W", "T", "F", "S", "S").forEach {
+                Text(it, Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        for (rowStart in 0 until totalCells step 7) {
+            Row(Modifier.fillMaxWidth()) {
+                for (i in rowStart until rowStart + 7) {
+                    val day = i - lead + 1
+                    if (day < 1 || day > days) {
+                        Spacer(Modifier.weight(1f).height(48.dp))
+                    } else {
+                        val date = month.atDay(day).toString()
+                        DayCell(
+                            day = day,
+                            status = statuses[date] ?: DayStatus.INCOMPLETE,
+                            isToday = date == today,
+                            isFuture = date > today,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onDateClick(date) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayCell(
+    day: Int,
+    status: DayStatus,
+    isToday: Boolean,
+    isFuture: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(8.dp)
+    val ink = AttendanceColors.Ink
+    Box(
+        modifier
+            .padding(2.dp)
+            .height(48.dp)
+            .clip(shape)
+            .background(if (isFuture) Color.Transparent else AttendanceColors.forStatus(status))
+            .then(if (isToday) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
+            .then(if (!isFuture) Modifier.clickable(onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                day.toString(),
+                fontSize = 13.sp,
+                color = if (isFuture) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f) else ink
+            )
+            val mark = when (status) {
+                DayStatus.FULL_DAY -> "✓"
+                DayStatus.HALF_DAY -> "½"
+                DayStatus.ABSENT -> "✗"
+                DayStatus.INCOMPLETE -> ""
+            }
+            if (!isFuture && mark.isNotEmpty()) Text(mark, fontSize = 10.sp, color = ink)
+        }
+    }
+}
+
+@Composable
+fun CalendarLegend() {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        LegendItem(AttendanceColors.FullDay, "Full day ✓")
+        LegendItem(AttendanceColors.HalfDay, "Half day ½")
+        LegendItem(AttendanceColors.Absent, "Absent ✗")
+        LegendItem(AttendanceColors.Incomplete, "Not marked")
+    }
+}
+
+@Composable
+private fun LegendItem(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(color))
+        Spacer(Modifier.width(4.dp))
+        Text(label, fontSize = 11.sp)
+    }
+}

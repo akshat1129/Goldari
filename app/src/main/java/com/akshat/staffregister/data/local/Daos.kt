@@ -1,0 +1,125 @@
+package com.akshat.staffregister.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface EmployeeDao {
+    @Insert suspend fun insert(employee: EmployeeEntity)
+    @Update suspend fun update(employee: EmployeeEntity)
+
+    // Stable order: insertion order.
+    @Query("SELECT * FROM employees WHERE isActive = 1 ORDER BY createdAt ASC, name ASC")
+    fun observeActive(): Flow<List<EmployeeEntity>>
+
+    @Query("SELECT * FROM employees WHERE isActive = 0 ORDER BY name ASC")
+    fun observeInactive(): Flow<List<EmployeeEntity>>
+
+    @Query("SELECT * FROM employees WHERE id = :id")
+    suspend fun getById(id: String): EmployeeEntity?
+
+    @Query("SELECT * FROM employees WHERE id = :id")
+    fun observeById(id: String): Flow<EmployeeEntity?>
+
+    /** Permanent delete. Foreign keys cascade to rates, attendance and ledger rows. */
+    @Query("DELETE FROM employees WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+@Dao
+interface WageRateDao {
+    // Replace on the (employeeId, effectiveFrom) unique index: setting a rate twice on one date overwrites.
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(rate: WageRateEntity)
+
+    @Query(
+        "SELECT * FROM wage_rates WHERE employeeId = :employeeId AND effectiveFrom <= :date " +
+            "ORDER BY effectiveFrom DESC LIMIT 1"
+    )
+    suspend fun rateOn(employeeId: String, date: String): WageRateEntity?
+
+    @Query("SELECT * FROM wage_rates WHERE employeeId = :employeeId ORDER BY effectiveFrom DESC")
+    fun observeRates(employeeId: String): Flow<List<WageRateEntity>>
+
+    @Query("SELECT DISTINCT employeeId FROM wage_rates")
+    fun observeEmployeeIdsWithRates(): Flow<List<String>>
+}
+
+@Dao
+interface AttendanceDao {
+    @Upsert suspend fun upsert(record: AttendanceEntity)
+
+    @Query("SELECT * FROM attendance WHERE employeeId = :employeeId AND workDate = :date")
+    suspend fun find(employeeId: String, date: String): AttendanceEntity?
+
+    @Query("SELECT * FROM attendance WHERE workDate = :date")
+    fun observeForDate(date: String): Flow<List<AttendanceEntity>>
+
+    @Query(
+        "SELECT * FROM attendance WHERE employeeId = :employeeId " +
+            "AND workDate >= :startInclusive AND workDate < :endExclusive ORDER BY workDate ASC"
+    )
+    fun observeForRange(employeeId: String, startInclusive: String, endExclusive: String): Flow<List<AttendanceEntity>>
+
+    /** Attendance saved while the employee had no wage rate yet. */
+    @Query("SELECT * FROM attendance WHERE employeeId = :employeeId AND appliedDailyWagePaise IS NULL")
+    suspend fun findWithoutRate(employeeId: String): List<AttendanceEntity>
+
+    /** Count of active employees whose first half is still unmarked on [date] (for reminders). */
+    @Query(
+        "SELECT COUNT(*) FROM employees e WHERE e.isActive = 1 AND NOT EXISTS (" +
+            "SELECT 1 FROM attendance a WHERE a.employeeId = e.id AND a.workDate = :date " +
+            "AND a.firstHalf IS NOT NULL)"
+    )
+    suspend fun countUnmarkedFirstHalf(date: String): Int
+
+    @Query(
+        "SELECT COUNT(*) FROM employees e WHERE e.isActive = 1 AND NOT EXISTS (" +
+            "SELECT 1 FROM attendance a WHERE a.employeeId = e.id AND a.workDate = :date " +
+            "AND a.secondHalf IS NOT NULL)"
+    )
+    suspend fun countUnmarkedSecondHalf(date: String): Int
+}
+
+data class EmployeeBalanceRow(val employeeId: String, val balancePaise: Long)
+
+@Dao
+interface LedgerDao {
+    @Insert suspend fun insert(tx: LedgerTransactionEntity)
+    @Update suspend fun update(tx: LedgerTransactionEntity)
+
+    @Query("DELETE FROM ledger_transactions WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("SELECT * FROM ledger_transactions WHERE id = :id")
+    suspend fun getById(id: String): LedgerTransactionEntity?
+
+    @Query("SELECT * FROM ledger_transactions WHERE attendanceRecordId = :attendanceId")
+    suspend fun getByAttendanceId(attendanceId: String): LedgerTransactionEntity?
+
+    @Query(
+        "SELECT * FROM ledger_transactions WHERE employeeId = :employeeId " +
+            "ORDER BY transactionDate ASC, createdAt ASC"
+    )
+    fun observeForEmployee(employeeId: String): Flow<List<LedgerTransactionEntity>>
+
+    @Query("SELECT COALESCE(SUM(signedAmountPaise), 0) FROM ledger_transactions WHERE employeeId = :employeeId")
+    fun observeBalance(employeeId: String): Flow<Long>
+
+    @Query("SELECT COALESCE(SUM(signedAmountPaise), 0) FROM ledger_transactions WHERE employeeId = :employeeId")
+    suspend fun getBalance(employeeId: String): Long
+
+    /** Employees with no transactions are absent from this list: treat them as 0. */
+    @Query("SELECT employeeId, SUM(signedAmountPaise) AS balancePaise FROM ledger_transactions GROUP BY employeeId")
+    fun observeAllBalances(): Flow<List<EmployeeBalanceRow>>
+}
+
+@Dao
+interface AuditDao {
+    @Insert suspend fun insert(entry: AuditLogEntity)
+}

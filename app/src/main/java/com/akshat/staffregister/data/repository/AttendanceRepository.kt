@@ -1,0 +1,106 @@
+package com.akshat.staffregister.data.repository
+
+import androidx.room.withTransaction
+import com.akshat.staffregister.data.local.AttendanceEntity
+import com.akshat.staffregister.data.local.AuditLogEntity
+import com.akshat.staffregister.data.local.LedgerTransactionEntity
+import com.akshat.staffregister.data.local.StaffDatabase
+import com.akshat.staffregister.domain.WageCalculator
+import com.akshat.staffregister.domain.WageCreditAction
+import com.akshat.staffregister.domain.WageCreditPlanner
+import com.akshat.staffregister.domain.model.AttendanceStatus
+import com.akshat.staffregister.domain.model.Half
+import com.akshat.staffregister.domain.model.LedgerType
+import kotlinx.coroutines.flow.Flow
+import java.util.UUID
+
+class AttendanceRepository(private val db: StaffDatabase) {
+
+    fun observeForDate(workDate: String): Flow<List<AttendanceEntity>> =
+        db.attendanceDao().observeForDate(workDate)
+
+    /**
+     * Sets (or clears, with null) one half for one employee on one date.
+     * Attendance and its linked wage credit change together in one database transaction.
+     */
+    suspend fun setStatus(employeeId: String, workDate: String, half: Half, status: AttendanceStatus?) {
+        db.withTransaction {
+            val dao = db.attendanceDao()
+            val now = System.currentTimeMillis()
+            val existing = dao.find(employeeId, workDate)
+            val oldStatus = when (half) {
+                Half.FIRST -> existing?.firstHalf
+                Half.SECOND -> existing?.secondHalf
+            }
+            if (existing == null && status == null) return@withTransaction
+            if (existing != null && oldStatus == status) return@withTransaction
+
+            val base = existing ?: AttendanceEntity(
+                id = UUID.randomUUID().toString(),
+                employeeId = employeeId,
+                workDate = workDate,
+                createdAt = now,
+                updatedAt = now
+            )
+            val changed = when (half) {
+                Half.FIRST -> base.copy(firstHalf = status, updatedAt = now)
+                Half.SECOND -> base.copy(secondHalf = status, updatedAt = now)
+            }
+            syncWage(changed, now)
+
+            db.auditDao().insert(
+                AuditLogEntity(
+                    entityType = "attendance",
+                    entityId = changed.id,
+                    action = "SET_${half.name}",
+                    beforeValue = "employee=$employeeId date=$workDate ${oldStatus?.name ?: "UNMARKED"}",
+                    afterValue = "employee=$employeeId date=$workDate ${status?.name ?: "UNMARKED"}",
+                    changedAt = now
+                )
+            )
+        }
+    }
+
+    /** After an employee's first wage rate is set, finalize days that were saved without a rate. */
+    suspend fun recomputeUnrated(employeeId: String) {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            db.attendanceDao().findWithoutRate(employeeId).forEach { syncWage(it, now) }
+        }
+    }
+
+    /**
+     * Saves the attendance row (with the wage rate applicable on its date) and makes the linked
+     * wage-credit ledger entry match: insert, update or delete. Safe to call repeatedly.
+     */
+    private suspend fun syncWage(record: AttendanceEntity, now: Long) {
+        val rate = db.wageRateDao().rateOn(record.employeeId, record.workDate)?.dailyWagePaise
+        val synced = if (record.appliedDailyWagePaise != rate) {
+            record.copy(appliedDailyWagePaise = rate, updatedAt = now)
+        } else record
+        db.attendanceDao().upsert(synced) // must exist before the ledger row that references it
+
+        val earned = rate?.let { WageCalculator.earnedPaise(it, synced.firstHalf, synced.secondHalf) }
+        val ledger = db.ledgerDao()
+        val credit = ledger.getByAttendanceId(synced.id)
+        when (val action = WageCreditPlanner.plan(credit?.signedAmountPaise, earned)) {
+            WageCreditAction.None -> Unit
+            is WageCreditAction.Insert -> ledger.insert(
+                LedgerTransactionEntity(
+                    id = UUID.randomUUID().toString(),
+                    employeeId = synced.employeeId,
+                    transactionDate = synced.workDate,
+                    type = LedgerType.WAGE_EARNED,
+                    signedAmountPaise = action.amountPaise,
+                    attendanceRecordId = synced.id,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            is WageCreditAction.Update -> credit?.let {
+                ledger.update(it.copy(signedAmountPaise = action.amountPaise, updatedAt = now))
+            }
+            WageCreditAction.Delete -> credit?.let { ledger.deleteById(it.id) }
+        }
+    }
+}
