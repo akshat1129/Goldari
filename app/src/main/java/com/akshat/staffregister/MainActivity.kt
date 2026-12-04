@@ -1,20 +1,128 @@
 package com.akshat.staffregister
 
+import android.animation.ValueAnimator
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.akshat.staffregister.core.Dates
+import com.akshat.staffregister.domain.Greetings
+import com.akshat.staffregister.domain.SplashMode
+import com.akshat.staffregister.domain.SplashPolicy
 import com.akshat.staffregister.ui.navigation.StaffNavHost
+import com.akshat.staffregister.ui.splash.EntranceSplash
 import com.akshat.staffregister.ui.theme.StaffTheme
+import com.akshat.staffregister.ui.theme.ThemeMode
+import java.time.LocalTime
+import kotlin.random.Random
+import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val container = (application as StaffApp).container
+        val fromNotification = intent?.getBooleanExtra(EXTRA_OPEN_TODAY, false) == true ||
+            intent?.getBooleanExtra(EXTRA_OPEN_BACKUP, false) == true
+        if (savedInstanceState == null) handleIntent(intent)
+
+        // The entrance animation is skipped when opened from a reminder, when the system has
+        // animations turned off, and when the screen is only being recreated (rotation etc.).
+        val now = System.currentTimeMillis()
+        val splashMode: SplashMode? =
+            if (savedInstanceState != null || fromNotification || !ValueAnimator.areAnimatorsEnabled()) null
+            else SplashPolicy.mode(now, container.greetingSettings.lastShownAt)
+        if (splashMode != null) container.greetingSettings.markShown(now)
+        val greetingTitle = Greetings.title(LocalTime.now().hour, container.greetingSettings.name.value, Random.Default)
+        val greetingSubtitle = Greetings.subtitle(Random.Default)
+
+        val themeSettings = container.themeSettings
+        // Paint the window in the chosen theme before the first frame, so nothing flashes white.
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        val startDark = when (themeSettings.mode.value) {
+            ThemeMode.SYSTEM -> systemDark
+            ThemeMode.LIGHT -> false
+            ThemeMode.DARK -> true
+        }
+        window.setBackgroundDrawable(ColorDrawable(windowColor(startDark)))
         setContent {
-            StaffTheme {
-                StaffNavHost()
+            val mode by themeSettings.mode.collectAsStateWithLifecycle()
+            val dark = when (mode) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            // Keep the status and navigation bar icons readable when the app theme differs from the system's.
+            DisposableEffect(dark) {
+                window.setBackgroundDrawable(ColorDrawable(windowColor(dark)))
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(
+                        android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT
+                    ) { dark },
+                    navigationBarStyle = SystemBarStyle.auto(
+                        android.graphics.Color.argb(0xE6, 0xFF, 0xFF, 0xFF),
+                        android.graphics.Color.argb(0x80, 0x1B, 0x1B, 0x1B)
+                    ) { dark }
+                )
+                onDispose { }
+            }
+            StaffTheme(darkTheme = dark) {
+                var splashDone by rememberSaveable { mutableStateOf(splashMode == null) }
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    // The app loads underneath while the entrance plays.
+                    StaffNavHost(showPermissionPrompt = splashDone)
+                    if (!splashDone && splashMode != null) {
+                        EntranceSplash(
+                            dark = dark,
+                            mode = splashMode,
+                            title = greetingTitle,
+                            subtitle = greetingSubtitle,
+                            onFinished = { splashDone = true }
+                        )
+                    }
+                }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** Attendance reminder -> today's register. Backup reminder -> Settings (backup section). */
+    private fun handleIntent(intent: Intent?) {
+        val container = (application as StaffApp).container
+        if (intent?.getBooleanExtra(EXTRA_OPEN_TODAY, false) == true) {
+            container.attendanceDateRequest.value = Dates.today()
+        }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_BACKUP, false) == true) {
+            container.openSettingsRequest.value = true
+        }
+    }
+
+    private fun windowColor(dark: Boolean): Int =
+        if (dark) android.graphics.Color.rgb(0x0D, 0x14, 0x13) else android.graphics.Color.rgb(0xF5, 0xF7, 0xF6)
+
+    companion object {
+        const val EXTRA_OPEN_TODAY = "open_attendance_today"
+        const val EXTRA_OPEN_BACKUP = "open_backup_settings"
     }
 }

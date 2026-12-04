@@ -1,0 +1,59 @@
+package com.akshat.staffregister.data.backup
+
+import com.akshat.staffregister.domain.WageCalculator
+import com.akshat.staffregister.domain.model.LedgerType
+
+/** Checks a decoded backup before anything on the phone is touched. Pure logic, fully testable. */
+object BackupValidator {
+    private val DATE = Regex("""\d{4}-\d{2}-\d{2}""")
+
+    /** Problems that make a backup unsafe to restore (empty list = safe). */
+    fun structuralErrors(s: BackupSnapshot): List<String> {
+        val errors = mutableListOf<String>()
+        val employeeIds = s.employees.map { it.id }.toSet()
+        if (employeeIds.size != s.employees.size) errors += "duplicate employee ids"
+
+        if (s.wageRates.any { it.employeeId !in employeeIds }) errors += "a wage rate points to a missing employee"
+        if (s.wageRates.map { it.employeeId to it.effectiveFrom }.toSet().size != s.wageRates.size) {
+            errors += "duplicate wage rates"
+        }
+        if (s.wageRates.any { !DATE.matches(it.effectiveFrom) }) errors += "a wage rate has an invalid date"
+
+        val attendanceIds = s.attendance.map { it.id }.toSet()
+        if (attendanceIds.size != s.attendance.size) errors += "duplicate attendance ids"
+        if (s.attendance.any { it.employeeId !in employeeIds }) errors += "an attendance record points to a missing employee"
+        if (s.attendance.map { it.employeeId to it.workDate }.toSet().size != s.attendance.size) {
+            errors += "two attendance records for the same employee and date"
+        }
+        if (s.attendance.any { !DATE.matches(it.workDate) }) errors += "an attendance record has an invalid date"
+
+        if (s.ledger.map { it.id }.toSet().size != s.ledger.size) errors += "duplicate ledger ids"
+        if (s.ledger.any { it.employeeId !in employeeIds }) errors += "a ledger entry points to a missing employee"
+        if (s.ledger.any { it.attendanceRecordId != null && it.attendanceRecordId !in attendanceIds }) {
+            errors += "a wage credit points to a missing attendance record"
+        }
+        val links = s.ledger.mapNotNull { it.attendanceRecordId }
+        if (links.toSet().size != links.size) errors += "two wage credits for one attendance record"
+        if (s.ledger.any { !DATE.matches(it.transactionDate) }) errors += "a ledger entry has an invalid date"
+        if (s.ledger.any { it.type == LedgerType.WAGE_EARNED && it.signedAmountPaise < 0 }) {
+            errors += "a wage credit has a negative amount"
+        }
+        if (s.ledger.any { (it.type == LedgerType.WAGE_PAYMENT || it.type == LedgerType.ADVANCE) && it.signedAmountPaise >= 0 }) {
+            errors += "a payment or advance has a non-negative amount"
+        }
+        return errors
+    }
+
+    /**
+     * Attendance days whose wage credit does not match what the attendance says it should be.
+     * Not blocking (the data is still consistent); reported to the owner after a restore.
+     */
+    fun wageLinkMismatches(s: BackupSnapshot): List<String> {
+        val creditByAttendance = s.ledger.filter { it.attendanceRecordId != null }.associateBy { it.attendanceRecordId }
+        return s.attendance.filter { a ->
+            val rate = a.appliedDailyWagePaise
+            val expected = rate?.let { WageCalculator.earnedPaise(it, a.firstHalf, a.secondHalf) }?.takeIf { it > 0 }
+            expected != creditByAttendance[a.id]?.signedAmountPaise
+        }.map { it.id }
+    }
+}

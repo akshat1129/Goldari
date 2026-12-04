@@ -12,7 +12,7 @@ import java.util.UUID
 
 /**
  * Manual money entries (wage payments and advances). Wage credits are owned by attendance and
- * can only change by correcting attendance, never here.
+ * can only change by correcting attendance, never here. Each change returns what an Undo needs.
  */
 class LedgerRepository(private val db: StaffDatabase) {
 
@@ -22,9 +22,10 @@ class LedgerRepository(private val db: StaffDatabase) {
     fun observeAttendanceInRange(employeeId: String, startInclusive: String, endExclusive: String): Flow<List<AttendanceEntity>> =
         db.attendanceDao().observeForRange(employeeId, startInclusive, endExclusive)
 
-    suspend fun addTransaction(employeeId: String, type: LedgerType, date: String, amountPaise: Long, note: String?) {
-        if (!isPayout(type) || amountPaise <= 0) return
-        db.withTransaction {
+    /** Returns the new entry's id (so it can be undone), or null if the input was invalid. */
+    suspend fun addTransaction(employeeId: String, type: LedgerType, date: String, amountPaise: Long, note: String?): String? {
+        if (!isPayout(type) || amountPaise <= 0) return null
+        return db.withTransaction {
             val now = System.currentTimeMillis()
             val tx = LedgerTransactionEntity(
                 id = UUID.randomUUID().toString(),
@@ -38,14 +39,16 @@ class LedgerRepository(private val db: StaffDatabase) {
             )
             db.ledgerDao().insert(tx)
             audit(tx.id, "ADDED", null, describe(tx), now)
+            tx.id
         }
     }
 
-    suspend fun updateTransaction(id: String, type: LedgerType, date: String, amountPaise: Long, note: String?) {
-        if (!isPayout(type) || amountPaise <= 0) return
-        db.withTransaction {
-            val old = db.ledgerDao().getById(id) ?: return@withTransaction
-            if (old.attendanceRecordId != null) return@withTransaction // wage credits are not editable
+    /** Returns the entry as it was before the change (so it can be undone), or null if nothing changed. */
+    suspend fun updateTransaction(id: String, type: LedgerType, date: String, amountPaise: Long, note: String?): LedgerTransactionEntity? {
+        if (!isPayout(type) || amountPaise <= 0) return null
+        return db.withTransaction<LedgerTransactionEntity?> {
+            val old = db.ledgerDao().getById(id) ?: return@withTransaction null
+            if (old.attendanceRecordId != null) return@withTransaction null // wage credits are not editable
             val now = System.currentTimeMillis()
             val updated = old.copy(
                 type = type,
@@ -56,15 +59,29 @@ class LedgerRepository(private val db: StaffDatabase) {
             )
             db.ledgerDao().update(updated)
             audit(id, "EDITED", describe(old), describe(updated), now)
+            old
         }
     }
 
-    suspend fun deleteTransaction(id: String) {
-        db.withTransaction {
-            val old = db.ledgerDao().getById(id) ?: return@withTransaction
-            if (old.attendanceRecordId != null) return@withTransaction
+    /** Returns the deleted entry (so it can be restored), or null if nothing was deleted. */
+    suspend fun deleteTransaction(id: String): LedgerTransactionEntity? =
+        db.withTransaction<LedgerTransactionEntity?> {
+            val old = db.ledgerDao().getById(id) ?: return@withTransaction null
+            if (old.attendanceRecordId != null) return@withTransaction null
             db.ledgerDao().deleteById(id)
             audit(id, "DELETED", describe(old), null, System.currentTimeMillis())
+            old
+        }
+
+    /** Undo of a delete: puts the exact entry back, unless it exists already or its employee is gone. */
+    suspend fun restoreTransaction(tx: LedgerTransactionEntity) {
+        if (tx.attendanceRecordId != null) return
+        db.withTransaction {
+            if (db.ledgerDao().getById(tx.id) != null) return@withTransaction
+            if (db.employeeDao().getById(tx.employeeId) == null) return@withTransaction
+            val now = System.currentTimeMillis()
+            db.ledgerDao().insert(tx.copy(updatedAt = now))
+            audit(tx.id, "RESTORED", null, describe(tx), now)
         }
     }
 

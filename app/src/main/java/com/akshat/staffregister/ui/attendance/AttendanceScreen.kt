@@ -1,17 +1,27 @@
 package com.akshat.staffregister.ui.attendance
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import com.akshat.staffregister.ui.common.rememberOriginTracker
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,24 +31,24 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,7 +56,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,30 +69,25 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.akshat.staffregister.core.Dates
-import com.akshat.staffregister.domain.WageCalculator
 import com.akshat.staffregister.domain.model.AttendanceStatus
-import com.akshat.staffregister.domain.model.DayStatus
 import com.akshat.staffregister.domain.model.Half
 import com.akshat.staffregister.ui.common.EmployeeFormDialog
 import com.akshat.staffregister.ui.common.SimpleFactory
 import com.akshat.staffregister.ui.common.cellLabel
-import com.akshat.staffregister.ui.common.label
 import com.akshat.staffregister.ui.common.rememberContainer
+import com.akshat.staffregister.ui.theme.LocalStatusColors
 import java.time.Instant
 import java.time.ZoneOffset
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.key
 
-private val Ink = Color(0xFF1B1B1B)
-private val FullDayColor = Color(0xFFC8E6C9)   // green
-private val HalfDayColor = Color(0xFFFFF59D)   // yellow
-private val AbsentColor = Color(0xFFFFCDD2)    // red
-private val IncompleteColor = Color(0xFFE0E0E0) // grey
-
-private fun DayStatus.rowColor(): Color = when (this) {
-    DayStatus.FULL_DAY -> FullDayColor
-    DayStatus.HALF_DAY -> HalfDayColor
-    DayStatus.ABSENT -> AbsentColor
-    DayStatus.INCOMPLETE -> IncompleteColor
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,24 +100,45 @@ fun AttendanceScreen(
     val vm: AttendanceViewModel = viewModel(factory = SimpleFactory { AttendanceViewModel(container) })
     val state by vm.uiState.collectAsStateWithLifecycle()
 
-    var sheetTarget by remember { mutableStateOf<Pair<AttendanceRow, Half>?>(null) }
+    // Show a date requested from the employee calendar or a reminder tap, but only while this
+    // screen is actually showing (the navigation host switches to this tab first).
+    LaunchedEffect(Unit) {
+        container.attendanceDateRequest.collect { requested ->
+            if (requested != null) {
+                vm.setDate(requested)
+                container.attendanceDateRequest.value = null
+            }
+        }
+    }
+
     var showAdd by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
+    val gearTracker = rememberOriginTracker()
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Attendance") },
+                title = { Text("Attendance", style = MaterialTheme.typography.headlineSmall) },
                 actions = {
-                    IconButton(onClick = onOpenSettings) {
+                    IconButton(
+                        onClick = { gearTracker.mark(); onOpenSettings() },
+                        modifier = gearTracker.modifier
+                    ) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.background
+                )
             )
         },
         bottomBar = bottomBar
     ) { padding ->
-        LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+        LazyColumn(
+            Modifier.padding(padding).fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 16.dp)
+        ) {
             item {
                 DateBar(
                     date = state.date,
@@ -119,13 +149,26 @@ fun AttendanceScreen(
                 )
             }
             item { HeaderRow() }
-            items(state.rows, key = { it.employeeId }) { row ->
-                AttendanceRowItem(
-                    row = row,
-                    onCell = { half -> sheetTarget = row to half },
-                    onLedger = { onOpenAccount(row.employeeId) }
-                )
-                HorizontalDivider()
+            item {
+                // The register slides sideways when the date changes.
+                AnimatedContent(
+                    targetState = state,
+                    contentKey = { it.date },
+                    transitionSpec = dateSlide { it.date },
+                    label = "register"
+                ) { shown ->
+                    Column(Modifier.fillMaxWidth()) {
+                        shown.rows.forEach { row ->
+                            key(row.employeeId) {
+                                AttendanceRowCard(
+                                    row = row,
+                                    onCycle = { half -> vm.cycleStatus(row.employeeId, half) },
+                                    onLedger = { onOpenAccount(row.employeeId) }
+                                )
+                            }
+                        }
+                    }
+                }
             }
             item {
                 Column(
@@ -136,34 +179,15 @@ fun AttendanceScreen(
                         Text(
                             "No employees yet. Add your first employee to start the register.",
                             textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(bottom = 12.dp)
                         )
                     }
-                    Button(onClick = { showAdd = true }) {
+                    FilledTonalButton(onClick = { showAdd = true }) {
                         Icon(Icons.Default.PersonAdd, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text("Add Employee")
                     }
-                }
-            }
-        }
-    }
-
-    sheetTarget?.let { (row, half) ->
-        val current = if (half == Half.FIRST) row.first else row.second
-        ModalBottomSheet(onDismissRequest = { sheetTarget = null }) {
-            Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
-                Text("${row.name} — ${half.label()}", style = MaterialTheme.typography.titleMedium)
-                Text(Dates.display(state.date), style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.padding(top = 8.dp))
-                StatusOption("Present", current == AttendanceStatus.PRESENT) {
-                    vm.setStatus(row.employeeId, half, AttendanceStatus.PRESENT); sheetTarget = null
-                }
-                StatusOption("Absent", current == AttendanceStatus.ABSENT) {
-                    vm.setStatus(row.employeeId, half, AttendanceStatus.ABSENT); sheetTarget = null
-                }
-                StatusOption("Clear (not marked)", current == null) {
-                    vm.setStatus(row.employeeId, half, null); sheetTarget = null
                 }
             }
         }
@@ -198,14 +222,26 @@ private fun DateBar(
     onNext: () -> Unit,
     onPick: () -> Unit
 ) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onPrev) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous day")
         }
         TextButton(onClick = onPick, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Default.CalendarMonth, contentDescription = null)
+            Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text(Dates.display(date), style = MaterialTheme.typography.titleMedium)
+            AnimatedContent(
+                targetState = date,
+                transitionSpec = dateSlide { it },
+                label = "dateLabel"
+            ) { d ->
+                Text(
+                    Dates.compact(d),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
         }
         IconButton(onClick = onNext, enabled = canGoNext) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next day")
@@ -215,77 +251,120 @@ private fun DateBar(
 
 @Composable
 private fun HeaderRow() {
+    val style = MaterialTheme.typography.labelSmall
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("Employee", Modifier.weight(1.4f), style = MaterialTheme.typography.labelLarge)
-        Text("First Half", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
-        Text("Second Half", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+        Text("EMPLOYEE", Modifier.weight(1.2f), style = style, color = color)
+        Text("FIRST HALF", Modifier.weight(1f), style = style, color = color, textAlign = TextAlign.Center)
+        Text("SECOND HALF", Modifier.weight(1f), style = style, color = color, textAlign = TextAlign.Center)
         Spacer(Modifier.width(48.dp))
     }
-    HorizontalDivider()
 }
 
 @Composable
-private fun AttendanceRowItem(row: AttendanceRow, onCell: (Half) -> Unit, onLedger: () -> Unit) {
-    val dayStatus = WageCalculator.dayStatus(row.first, row.second)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(dayStatus.rowColor())
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .heightIn(min = 56.dp),
-        verticalAlignment = Alignment.CenterVertically
+private fun AttendanceRowCard(
+    row: AttendanceRow,
+    onCycle: (Half) -> Unit,
+    onLedger: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    val walletTracker = rememberOriginTracker()
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = cs.surfaceContainer,
+        border = BorderStroke(1.dp, cs.outlineVariant),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
-        Column(Modifier.weight(1.4f)) {
-            Text(
-                row.name, color = Ink, fontWeight = FontWeight.Medium,
-                maxLines = 2, overflow = TextOverflow.Ellipsis
-            )
-            if (!row.wageSet) {
-                Text("Wage not set", color = Color(0xFFB71C1C), fontSize = 11.sp)
+        Row(
+            Modifier.padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1.2f)) {
+                Text(
+                    row.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!row.wageSet) {
+                    Text("Wage not set", color = cs.error, fontSize = 11.sp)
+                }
             }
-        }
-        StatusCell(row.first, Modifier.weight(1f).padding(horizontal = 3.dp)) { onCell(Half.FIRST) }
-        StatusCell(row.second, Modifier.weight(1f).padding(horizontal = 3.dp)) { onCell(Half.SECOND) }
-        IconButton(onClick = onLedger) {
-            Icon(Icons.Default.AccountBalanceWallet, contentDescription = "Open ledger for ${row.name}", tint = Ink)
+            StatusChip(row.first, Modifier.weight(1f)) { onCycle(Half.FIRST) }
+            StatusChip(row.second, Modifier.weight(1f)) { onCycle(Half.SECOND) }
+            IconButton(
+                onClick = { walletTracker.mark(); onLedger() },
+                modifier = walletTracker.modifier
+            ) {
+                Icon(
+                    Icons.Default.AccountBalanceWallet,
+                    contentDescription = "Open ledger for ${row.name}",
+                    tint = cs.onSurfaceVariant
+                )
+            }
         }
     }
 }
 
+/**
+ * One tap cycles Not marked -> Present -> Absent. Only this button carries green or red. The colour
+ * fades between states and the button gives a tiny press "squish".
+ */
 @Composable
-private fun StatusCell(status: AttendanceStatus?, modifier: Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
+private fun StatusChip(status: AttendanceStatus?, modifier: Modifier, onClick: () -> Unit) {
+    val sc = LocalStatusColors.current
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    val targetBg: Color
+    val targetFg: Color
+    when (status) {
+        AttendanceStatus.PRESENT -> { targetBg = sc.presentBg; targetFg = sc.presentFg }
+        AttendanceStatus.ABSENT -> { targetBg = sc.absentBg; targetFg = sc.absentFg }
+        null -> { targetBg = Color.Transparent; targetFg = cs.onSurfaceVariant }
+    }
+    val bg by animateColorAsState(targetBg, tween(180), label = "chipBg")
+    val fg by animateColorAsState(targetFg, tween(180), label = "chipFg")
+    val dashAlpha by animateFloatAsState(if (status == null) 1f else 0f, tween(180), label = "chipDash")
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.94f else 1f, tween(90), label = "chipPress")
+    val dash = cs.outline
     Box(
         modifier
-            .heightIn(min = 48.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .heightIn(min = 44.dp)
             .clip(shape)
-            .background(Color.White.copy(alpha = 0.65f))
-            .border(1.dp, Ink.copy(alpha = 0.25f), shape)
-            .clickable(onClick = onClick),
+            .background(bg)
+            .drawBehind {
+                if (dashAlpha > 0f) {
+                    drawRoundRect(
+                        color = dash.copy(alpha = dashAlpha),
+                        cornerRadius = CornerRadius(12.dp.toPx()),
+                        style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)))
+                    )
+                }
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClickLabel = "Change status",
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(
             status.cellLabel(),
-            color = Ink,
-            fontSize = 12.sp,
+            color = fg,
+            fontSize = if (status == null) 10.sp else 12.sp,
             fontWeight = if (status == null) FontWeight.Normal else FontWeight.SemiBold,
             textAlign = TextAlign.Center
         )
-    }
-}
-
-@Composable
-private fun StatusOption(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyLarge)
-        if (selected) Icon(Icons.Default.Check, contentDescription = "Selected")
     }
 }
 
@@ -309,4 +388,11 @@ private fun DatePickerHost(initial: String, onPick: (String) -> Unit, onDismiss:
     ) {
         DatePicker(state = state)
     }
+}
+
+/** Slides forward in time in from the right and backward in from the left. */
+private fun <S> dateSlide(dateOf: (S) -> String): AnimatedContentTransitionScope<S>.() -> ContentTransform = {
+    val dir = if (dateOf(targetState) > dateOf(initialState)) 1 else -1
+    (slideInHorizontally(tween(260)) { it * dir } + fadeIn(tween(260))) togetherWith
+            (slideOutHorizontally(tween(260)) { -it * dir } + fadeOut(tween(160)))
 }

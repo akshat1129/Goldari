@@ -2,6 +2,7 @@ package com.akshat.staffregister.data.repository
 
 import androidx.room.withTransaction
 import com.akshat.staffregister.core.Dates
+import com.akshat.staffregister.core.formatInr
 import com.akshat.staffregister.data.local.AuditLogEntity
 import com.akshat.staffregister.data.local.EmployeeEntity
 import com.akshat.staffregister.data.local.StaffDatabase
@@ -9,6 +10,9 @@ import com.akshat.staffregister.data.local.WageRateEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.UUID
+
+/** What a permanent delete would remove, shown to the owner before they confirm. */
+data class DeletePreview(val attendanceDays: Int, val payments: Int)
 
 class EmployeeRepository(
     private val db: StaffDatabase,
@@ -82,6 +86,32 @@ class EmployeeRepository(
             val now = System.currentTimeMillis()
             db.employeeDao().update(current.copy(isActive = active, updatedAt = now))
             audit("employee", id, if (active) "REACTIVATED" else "DEACTIVATED", null, null, now)
+        }
+    }
+
+    suspend fun deletePreview(id: String): DeletePreview = DeletePreview(
+        attendanceDays = db.backupDao().attendanceCount(id),
+        payments = db.backupDao().paymentCount(id)
+    )
+
+    /**
+     * Permanently removes an INACTIVE employee with all their attendance, wage rates and ledger
+     * entries (foreign keys cascade). Keeps one audit line recording who was deleted and their
+     * final balance. Refuses to delete an active employee.
+     */
+    suspend fun deleteEmployee(id: String) {
+        db.withTransaction {
+            val employee = db.employeeDao().getById(id) ?: return@withTransaction
+            check(!employee.isActive) { "Only inactive employees can be deleted" }
+            val balance = db.ledgerDao().getBalance(id)
+            val days = db.backupDao().attendanceCount(id)
+            val payments = db.backupDao().paymentCount(id)
+            audit(
+                "employee", id, "DELETED", employee.name,
+                "final balance ${formatInr(balance)}, $days attendance days, $payments payments",
+                System.currentTimeMillis()
+            )
+            db.employeeDao().deleteById(id)
         }
     }
 

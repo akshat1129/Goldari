@@ -1,5 +1,17 @@
 package com.akshat.staffregister.ui.navigation
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.EventAvailable
@@ -8,7 +20,13 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -16,10 +34,14 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.akshat.staffregister.ui.attendance.AttendanceScreen
+import com.akshat.staffregister.ui.common.LocalTransitionOrigin
+import com.akshat.staffregister.ui.common.TransitionOriginHolder
+import com.akshat.staffregister.ui.common.horizontalSwipe
 import com.akshat.staffregister.ui.common.rememberContainer
 import com.akshat.staffregister.ui.ledger.AccountScreen
 import com.akshat.staffregister.ui.ledger.LedgerScreen
 import com.akshat.staffregister.ui.settings.InactiveEmployeesScreen
+import com.akshat.staffregister.ui.settings.NotificationPermissionPrompt
 import com.akshat.staffregister.ui.settings.SettingsScreen
 
 object Routes {
@@ -31,12 +53,92 @@ object Routes {
     fun account(employeeId: String) = "account/$employeeId"
 }
 
+private const val TAB_MS = 300
+private val GrowEasing = FastOutSlowInEasing
+
+private fun isTab(route: String?) = route == Routes.ATTENDANCE || route == Routes.LEDGER
+private fun tabIndex(route: String?) = if (route == Routes.LEDGER) 1 else 0
+
+// ----- screen transitions -----
+// Attendance <-> Ledger slide sideways in the direction of travel. Every other screen (employee
+// account, Settings, Inactive list) grows out of the button that opened it and shrinks back into it.
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.enterFor(origin: TransformOrigin): EnterTransition {
+    val from = initialState.destination.route
+    val to = targetState.destination.route
+    return when {
+        isTab(from) && isTab(to) -> slideIntoContainer(
+            if (tabIndex(to) > tabIndex(from)) SlideDirection.Left else SlideDirection.Right,
+            tween(TAB_MS, easing = GrowEasing)
+        )
+        !isTab(to) -> scaleIn(
+            initialScale = 0.25f, transformOrigin = origin, animationSpec = tween(320, easing = GrowEasing)
+        ) + fadeIn(tween(220))
+        else -> EnterTransition.None
+    }
+}
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.exitFor(origin: TransformOrigin): ExitTransition {
+    val from = initialState.destination.route
+    val to = targetState.destination.route
+    return when {
+        isTab(from) && isTab(to) -> slideOutOfContainer(
+            if (tabIndex(to) > tabIndex(from)) SlideDirection.Left else SlideDirection.Right,
+            tween(TAB_MS, easing = GrowEasing)
+        )
+        !isTab(from) && isTab(to) -> scaleOut(
+            targetScale = 0.25f, transformOrigin = origin, animationSpec = tween(260, easing = GrowEasing)
+        ) + fadeOut(tween(200))
+        else -> ExitTransition.None
+    }
+}
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.popEnterFor(): EnterTransition {
+    val from = initialState.destination.route
+    val to = targetState.destination.route
+    return if (isTab(from) && isTab(to)) {
+        slideIntoContainer(SlideDirection.Right, tween(TAB_MS, easing = GrowEasing))
+    } else {
+        EnterTransition.None
+    }
+}
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.popExitFor(origin: TransformOrigin): ExitTransition {
+    val from = initialState.destination.route
+    val to = targetState.destination.route
+    return if (isTab(from) && isTab(to)) {
+        slideOutOfContainer(SlideDirection.Right, tween(TAB_MS, easing = GrowEasing))
+    } else {
+        scaleOut(targetScale = 0.25f, transformOrigin = origin, animationSpec = tween(260, easing = GrowEasing)) +
+            fadeOut(tween(200))
+    }
+}
+
 @Composable
-fun StaffNavHost() {
+fun StaffNavHost(showPermissionPrompt: Boolean = true) {
     val nav = rememberNavController()
     val container = rememberContainer()
+    val origins = remember { TransitionOriginHolder() }
     val entry by nav.currentBackStackEntryAsState()
     val current = entry?.destination?.route
+
+    // Any request to show an attendance date (calendar tap, reminder tap) brings the register forward.
+    LaunchedEffect(Unit) {
+        container.attendanceDateRequest.collect { requested ->
+            if (requested != null) nav.navigateTopLevel(Routes.ATTENDANCE)
+        }
+    }
+
+    // The backup reminder opens Settings, where the Backup section lives.
+    LaunchedEffect(Unit) {
+        container.openSettingsRequest.collect { requested ->
+            if (requested) {
+                origins.origin = TransformOrigin.Center
+                nav.navigate(Routes.SETTINGS) { launchSingleTop = true }
+                container.openSettingsRequest.value = false
+            }
+        }
+    }
 
     val bottomBar: @Composable () -> Unit = {
         NavigationBar {
@@ -55,50 +157,66 @@ fun StaffNavHost() {
         }
     }
 
-    NavHost(navController = nav, startDestination = Routes.ATTENDANCE) {
-        composable(Routes.ATTENDANCE) {
-            AttendanceScreen(
-                onOpenAccount = { nav.navigate(Routes.account(it)) },
-                onOpenSettings = { nav.navigate(Routes.SETTINGS) },
-                bottomBar = bottomBar
-            )
-        }
-        composable(Routes.LEDGER) {
-            LedgerScreen(
-                onOpenAccount = { nav.navigate(Routes.account(it)) },
-                bottomBar = bottomBar
-            )
-        }
-        composable(
-            route = Routes.ACCOUNT,
-            arguments = listOf(navArgument("employeeId") { type = NavType.StringType })
-        ) { backStackEntry ->
-            val id = backStackEntry.arguments?.getString("employeeId")
-            if (id != null) {
-                AccountScreen(
-                    employeeId = id,
-                    onOpenDate = { date ->
-                        // Show that date in the attendance register for correction.
-                        container.attendanceDateRequest.value = date
-                        nav.navigateTopLevel(Routes.ATTENDANCE)
-                    },
+    CompositionLocalProvider(LocalTransitionOrigin provides origins) {
+        NavHost(
+            navController = nav,
+            startDestination = Routes.ATTENDANCE,
+            enterTransition = { enterFor(origins.origin) },
+            exitTransition = { exitFor(origins.origin) },
+            popEnterTransition = { popEnterFor() },
+            popExitTransition = { popExitFor(origins.origin) }
+        ) {
+            composable(Routes.ATTENDANCE) {
+                // A swipe to the left moves to the Ledger tab.
+                Box(Modifier.fillMaxSize().horizontalSwipe(onSwipeLeft = { nav.navigateTopLevel(Routes.LEDGER) })) {
+                    AttendanceScreen(
+                        onOpenAccount = { nav.navigate(Routes.account(it)) },
+                        onOpenSettings = { nav.navigate(Routes.SETTINGS) },
+                        bottomBar = bottomBar
+                    )
+                }
+            }
+            composable(Routes.LEDGER) {
+                // A swipe to the right moves back to the Attendance tab.
+                Box(Modifier.fillMaxSize().horizontalSwipe(onSwipeRight = { nav.navigateTopLevel(Routes.ATTENDANCE) })) {
+                    LedgerScreen(
+                        onOpenAccount = { nav.navigate(Routes.account(it)) },
+                        bottomBar = bottomBar
+                    )
+                }
+            }
+            composable(
+                route = Routes.ACCOUNT,
+                arguments = listOf(navArgument("employeeId") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val id = backStackEntry.arguments?.getString("employeeId")
+                if (id != null) {
+                    AccountScreen(
+                        employeeId = id,
+                        onOpenDate = { date -> container.attendanceDateRequest.value = date },
+                        onBack = { nav.popBackStack() }
+                    )
+                }
+            }
+            composable(Routes.SETTINGS) {
+                SettingsScreen(
+                    onBack = { nav.popBackStack() },
+                    onOpenInactive = {
+                        origins.origin = TransformOrigin.Center
+                        nav.navigate(Routes.INACTIVE)
+                    }
+                )
+            }
+            composable(Routes.INACTIVE) {
+                InactiveEmployeesScreen(
+                    onOpenAccount = { nav.navigate(Routes.account(it)) },
                     onBack = { nav.popBackStack() }
                 )
             }
         }
-        composable(Routes.SETTINGS) {
-            SettingsScreen(
-                onBack = { nav.popBackStack() },
-                onOpenInactive = { nav.navigate(Routes.INACTIVE) }
-            )
-        }
-        composable(Routes.INACTIVE) {
-            InactiveEmployeesScreen(
-                onOpenAccount = { nav.navigate(Routes.account(it)) },
-                onBack = { nav.popBackStack() }
-            )
-        }
     }
+
+    if (showPermissionPrompt) NotificationPermissionPrompt()
 }
 
 private fun androidx.navigation.NavHostController.navigateTopLevel(route: String) {

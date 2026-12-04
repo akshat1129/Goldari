@@ -5,6 +5,7 @@ import com.akshat.staffregister.data.local.AttendanceEntity
 import com.akshat.staffregister.data.local.AuditLogEntity
 import com.akshat.staffregister.data.local.LedgerTransactionEntity
 import com.akshat.staffregister.data.local.StaffDatabase
+import com.akshat.staffregister.domain.AttendanceCycle
 import com.akshat.staffregister.domain.WageCalculator
 import com.akshat.staffregister.domain.WageCreditAction
 import com.akshat.staffregister.domain.WageCreditPlanner
@@ -18,6 +19,21 @@ class AttendanceRepository(private val db: StaffDatabase) {
 
     fun observeForDate(workDate: String): Flow<List<AttendanceEntity>> =
         db.attendanceDao().observeForDate(workDate)
+
+    /**
+     * One tap on a half: Not marked -> Present -> Absent -> Not marked. The current value is read
+     * from the database inside the transaction, so quick repeated taps can never use a stale value.
+     */
+    suspend fun cycleStatus(employeeId: String, workDate: String, half: Half) {
+        db.withTransaction {
+            val existing = db.attendanceDao().find(employeeId, workDate)
+            val old = when (half) {
+                Half.FIRST -> existing?.firstHalf
+                Half.SECOND -> existing?.secondHalf
+            }
+            setStatus(employeeId, workDate, half, AttendanceCycle.next(old))
+        }
+    }
 
     /**
      * Sets (or clears, with null) one half for one employee on one date.

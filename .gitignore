@@ -13,3 +13,6 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Release builds (APK/AAB) are build outputs, not source
+/app/release

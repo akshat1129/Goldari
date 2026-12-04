@@ -22,6 +22,7 @@ abstract class StaffDatabase : RoomDatabase() {
     abstract fun attendanceDao(): AttendanceDao
     abstract fun ledgerDao(): LedgerDao
     abstract fun auditDao(): AuditDao
+    abstract fun backupDao(): BackupDao
 
     companion object {
         fun build(context: Context): StaffDatabase =

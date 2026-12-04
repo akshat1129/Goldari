@@ -21,6 +21,10 @@ object Dates {
     fun display(workDate: String): String =
         parse(workDate).format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.getDefault()))
 
+    /** Short enough to stay on one line, e.g. "Thu, 5 Nov 2026" */
+    fun compact(workDate: String): String =
+        parse(workDate).format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.getDefault()))
+
     /** e.g. "5 Nov 2026" */
     fun shortDisplay(workDate: String): String =
         parse(workDate).format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()))

@@ -25,8 +25,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.akshat.staffregister.domain.model.DayStatus
-import com.akshat.staffregister.ui.common.AttendanceColors
+import com.akshat.staffregister.ui.theme.LocalStatusColors
 import java.time.YearMonth
+
+/** Background and text colour for a day, taken from the active theme. */
+@Composable
+private fun DayStatus.dayColors(): Pair<Color, Color> {
+    val sc = LocalStatusColors.current
+    val cs = MaterialTheme.colorScheme
+    return when (this) {
+        DayStatus.FULL_DAY -> sc.presentBg to sc.presentFg
+        DayStatus.HALF_DAY -> sc.halfBg to sc.halfFg
+        DayStatus.ABSENT -> sc.absentBg to sc.absentFg
+        DayStatus.INCOMPLETE -> cs.surfaceContainerHighest to cs.onSurfaceVariant
+    }
+}
 
 @Composable
 fun MonthCalendar(
@@ -42,7 +55,10 @@ fun MonthCalendar(
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         Row(Modifier.fillMaxWidth()) {
             listOf("M", "T", "W", "T", "F", "S", "S").forEach {
-                Text(it, Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall)
+                Text(
+                    it, Modifier.weight(1f), textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
         for (rowStart in 0 until totalCells step 7) {
@@ -77,14 +93,14 @@ private fun DayCell(
     modifier: Modifier,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(8.dp)
-    val ink = AttendanceColors.Ink
+    val shape = RoundedCornerShape(10.dp)
+    val (bg, fg) = status.dayColors()
     Box(
         modifier
             .padding(2.dp)
-            .height(48.dp)
+            .height(44.dp)
             .clip(shape)
-            .background(if (isFuture) Color.Transparent else AttendanceColors.forStatus(status))
+            .background(if (isFuture) Color.Transparent else bg)
             .then(if (isToday) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
             .then(if (!isFuture) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center
@@ -93,7 +109,7 @@ private fun DayCell(
             Text(
                 day.toString(),
                 fontSize = 13.sp,
-                color = if (isFuture) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f) else ink
+                color = if (isFuture) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f) else fg
             )
             val mark = when (status) {
                 DayStatus.FULL_DAY -> "✓"
@@ -101,22 +117,24 @@ private fun DayCell(
                 DayStatus.ABSENT -> "✗"
                 DayStatus.INCOMPLETE -> ""
             }
-            if (!isFuture && mark.isNotEmpty()) Text(mark, fontSize = 10.sp, color = ink)
+            if (!isFuture && mark.isNotEmpty()) Text(mark, fontSize = 10.sp, color = fg)
         }
     }
 }
 
 @Composable
 fun CalendarLegend() {
+    val sc = LocalStatusColors.current
+    val cs = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        LegendItem(AttendanceColors.FullDay, "Full day ✓")
-        LegendItem(AttendanceColors.HalfDay, "Half day ½")
-        LegendItem(AttendanceColors.Absent, "Absent ✗")
-        LegendItem(AttendanceColors.Incomplete, "Not marked")
+        LegendItem(sc.presentBg, "Full day ✓")
+        LegendItem(sc.halfBg, "Half day ½")
+        LegendItem(sc.absentBg, "Absent ✗")
+        LegendItem(cs.surfaceContainerHighest, "Not marked")
     }
 }
 
@@ -125,6 +143,6 @@ private fun LegendItem(color: Color, label: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(color))
         Spacer(Modifier.width(4.dp))
-        Text(label, fontSize = 11.sp)
+        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

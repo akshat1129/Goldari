@@ -60,18 +60,6 @@ class AttendanceViewModel(private val container: AppContainer) : ViewModel() {
         AttendanceUiState(selectedDate.value, emptyList(), true)
     )
 
-    init {
-        // The employee calendar can ask the register to open a specific date.
-        viewModelScope.launch {
-            container.attendanceDateRequest.collect { requested ->
-                if (requested != null) {
-                    setDate(requested)
-                    container.attendanceDateRequest.value = null
-                }
-            }
-        }
-    }
-
     /** Future dates are not a normal workflow, so they are ignored. */
     fun setDate(date: String) {
         if (date <= Dates.today()) selectedDate.value = date
@@ -79,8 +67,13 @@ class AttendanceViewModel(private val container: AppContainer) : ViewModel() {
 
     fun shiftDay(days: Long) = setDate(Dates.shift(selectedDate.value, days))
 
-    fun setStatus(employeeId: String, half: Half, status: AttendanceStatus?) {
+    /** One tap: Not marked -> Present -> Absent -> Not marked. */
+    fun cycleStatus(employeeId: String, half: Half) {
         val date = selectedDate.value
+        viewModelScope.launch { attendance.cycleStatus(employeeId, date, half) }
+    }
+
+    fun setStatus(employeeId: String, half: Half, status: AttendanceStatus?, date: String = selectedDate.value) {
         viewModelScope.launch { attendance.setStatus(employeeId, date, half, status) }
     }
 

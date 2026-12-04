@@ -1,5 +1,9 @@
 package com.akshat.staffregister.ui.ledger
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Surface
+import androidx.compose.ui.geometry.Offset
+import com.akshat.staffregister.ui.common.GrowInDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -39,11 +43,15 @@ import com.akshat.staffregister.core.parseRupeesToPaise
 import com.akshat.staffregister.domain.model.LedgerType
 import com.akshat.staffregister.ui.common.WorkDatePickerDialog
 
-/** Add / edit a payment or advance. Amount is always entered as a positive number. */
+/**
+ * Add / edit a payment or advance. Amount is always entered as a positive number. The form grows
+ * out of [origin] (the Add Transaction button) when it opens.
+ */
 @Composable
 fun TransactionFormDialog(
     title: String,
     confirmLabel: String,
+    origin: Offset? = null,
     initialType: LedgerType = LedgerType.WAGE_PAYMENT,
     initialDate: String = Dates.today(),
     initialAmount: String = "",
@@ -58,11 +66,16 @@ fun TransactionFormDialog(
     var amountError by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+    GrowInDialog(origin = origin, onDismiss = onDismiss) {
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp)
+        ) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
+                Text(title, style = MaterialTheme.typography.headlineSmall)
+                Spacer(Modifier.height(16.dp))
                 OutlinedTextField(
                     value = amount,
                     onValueChange = { amount = it; amountError = false },
@@ -104,20 +117,20 @@ fun TransactionFormDialog(
                     placeholder = { Text("e.g. part payment, cash request") },
                     singleLine = true
                 )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val paise = parseRupeesToPaise(amount)
-                if (paise == null || paise <= 0) {
-                    amountError = true
-                } else {
-                    onSubmit(type, date, paise, note.ifBlank { null })
+                Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    TextButton(onClick = {
+                        val paise = parseRupeesToPaise(amount)
+                        if (paise == null || paise <= 0) {
+                            amountError = true
+                        } else {
+                            onSubmit(type, date, paise, note.ifBlank { null })
+                        }
+                    }) { Text(confirmLabel) }
                 }
-            }) { Text(confirmLabel) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
+            }
+        }
+    }
 
     if (showPicker) {
         WorkDatePickerDialog(initial = date, onPick = { date = it }, onDismiss = { showPicker = false })

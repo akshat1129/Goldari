@@ -1,0 +1,139 @@
+package com.akshat.staffregister.data.backup
+
+import com.akshat.staffregister.data.local.AttendanceEntity
+import com.akshat.staffregister.data.local.AuditLogEntity
+import com.akshat.staffregister.data.local.EmployeeEntity
+import com.akshat.staffregister.data.local.LedgerTransactionEntity
+import com.akshat.staffregister.data.local.WageRateEntity
+import com.akshat.staffregister.domain.model.AttendanceStatus
+import com.akshat.staffregister.domain.model.LedgerType
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/** Reads and writes the backup file: plain JSON with a format version and record counts. */
+object BackupCodec {
+    const val FORMAT_VERSION = 1
+    const val APP_ID = "staff-register"
+
+    fun encode(s: BackupSnapshot): String {
+        val root = JSONObject()
+        root.put("app", APP_ID)
+        root.put("formatVersion", FORMAT_VERSION)
+        root.put("createdAt", s.createdAt)
+        root.put(
+            "counts",
+            JSONObject()
+                .put("employees", s.employees.size)
+                .put("wageRates", s.wageRates.size)
+                .put("attendance", s.attendance.size)
+                .put("ledger", s.ledger.size)
+                .put("audit", s.audit.size)
+        )
+        root.put("employees", JSONArray().also { a -> s.employees.forEach { a.put(employeeJson(it)) } })
+        root.put("wageRates", JSONArray().also { a -> s.wageRates.forEach { a.put(wageRateJson(it)) } })
+        root.put("attendance", JSONArray().also { a -> s.attendance.forEach { a.put(attendanceJson(it)) } })
+        root.put("ledger", JSONArray().also { a -> s.ledger.forEach { a.put(ledgerJson(it)) } })
+        root.put("audit", JSONArray().also { a -> s.audit.forEach { a.put(auditJson(it)) } })
+        return root.toString(2)
+    }
+
+    @Throws(BackupFormatException::class)
+    fun decode(text: String): BackupSnapshot {
+        val root = try {
+            JSONObject(text)
+        } catch (e: JSONException) {
+            throw BackupFormatException("This file is not a valid backup.")
+        }
+        try {
+            if (root.optString("app") != APP_ID) {
+                throw BackupFormatException("This file is not a Staff Register backup.")
+            }
+            if (root.getInt("formatVersion") > FORMAT_VERSION) {
+                throw BackupFormatException("This backup was made by a newer version of the app. Please update the app first.")
+            }
+            val employees = root.getJSONArray("employees").objects().map(::employee)
+            val wageRates = root.getJSONArray("wageRates").objects().map(::wageRate)
+            val attendance = root.getJSONArray("attendance").objects().map(::attendance)
+            val ledger = root.getJSONArray("ledger").objects().map(::ledger)
+            val audit = root.getJSONArray("audit").objects().map(::audit)
+
+            val counts = root.getJSONObject("counts")
+            val countsMatch = counts.getInt("employees") == employees.size &&
+                counts.getInt("wageRates") == wageRates.size &&
+                counts.getInt("attendance") == attendance.size &&
+                counts.getInt("ledger") == ledger.size &&
+                counts.getInt("audit") == audit.size
+            if (!countsMatch) throw BackupFormatException("The backup file is damaged or incomplete.")
+
+            return BackupSnapshot(root.getLong("createdAt"), employees, wageRates, attendance, ledger, audit)
+        } catch (e: JSONException) {
+            throw BackupFormatException("The backup file is damaged or incomplete.")
+        } catch (e: IllegalArgumentException) {
+            throw BackupFormatException("The backup file contains values this app does not understand.")
+        }
+    }
+
+    // ---- encoding helpers (null values are simply left out) ----
+    private fun employeeJson(e: EmployeeEntity) = JSONObject()
+        .put("id", e.id).put("name", e.name).put("isActive", e.isActive)
+        .putOpt("notes", e.notes).put("createdAt", e.createdAt).put("updatedAt", e.updatedAt)
+
+    private fun wageRateJson(w: WageRateEntity) = JSONObject()
+        .put("id", w.id).put("employeeId", w.employeeId)
+        .put("effectiveFrom", w.effectiveFrom).put("dailyWagePaise", w.dailyWagePaise)
+
+    private fun attendanceJson(a: AttendanceEntity) = JSONObject()
+        .put("id", a.id).put("employeeId", a.employeeId).put("workDate", a.workDate)
+        .putOpt("firstHalf", a.firstHalf?.name).putOpt("secondHalf", a.secondHalf?.name)
+        .putOpt("appliedDailyWagePaise", a.appliedDailyWagePaise)
+        .put("createdAt", a.createdAt).put("updatedAt", a.updatedAt)
+
+    private fun ledgerJson(t: LedgerTransactionEntity) = JSONObject()
+        .put("id", t.id).put("employeeId", t.employeeId).put("transactionDate", t.transactionDate)
+        .put("type", t.type.name).put("signedAmountPaise", t.signedAmountPaise)
+        .putOpt("note", t.note).putOpt("attendanceRecordId", t.attendanceRecordId)
+        .put("createdAt", t.createdAt).put("updatedAt", t.updatedAt)
+
+    private fun auditJson(a: AuditLogEntity) = JSONObject()
+        .put("id", a.id).put("entityType", a.entityType).put("entityId", a.entityId)
+        .put("action", a.action).putOpt("beforeValue", a.beforeValue).putOpt("afterValue", a.afterValue)
+        .put("changedAt", a.changedAt)
+
+    // ---- decoding helpers ----
+    private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
+    private fun JSONObject.stringOrNull(key: String): String? = if (isNull(key)) null else getString(key)
+    private fun JSONObject.longOrNull(key: String): Long? = if (isNull(key)) null else getLong(key)
+
+    private fun employee(o: JSONObject) = EmployeeEntity(
+        id = o.getString("id"), name = o.getString("name"), isActive = o.getBoolean("isActive"),
+        notes = o.stringOrNull("notes"), createdAt = o.getLong("createdAt"), updatedAt = o.getLong("updatedAt")
+    )
+
+    private fun wageRate(o: JSONObject) = WageRateEntity(
+        id = o.getString("id"), employeeId = o.getString("employeeId"),
+        effectiveFrom = o.getString("effectiveFrom"), dailyWagePaise = o.getLong("dailyWagePaise")
+    )
+
+    private fun attendance(o: JSONObject) = AttendanceEntity(
+        id = o.getString("id"), employeeId = o.getString("employeeId"), workDate = o.getString("workDate"),
+        firstHalf = o.stringOrNull("firstHalf")?.let { AttendanceStatus.valueOf(it) },
+        secondHalf = o.stringOrNull("secondHalf")?.let { AttendanceStatus.valueOf(it) },
+        appliedDailyWagePaise = o.longOrNull("appliedDailyWagePaise"),
+        createdAt = o.getLong("createdAt"), updatedAt = o.getLong("updatedAt")
+    )
+
+    private fun ledger(o: JSONObject) = LedgerTransactionEntity(
+        id = o.getString("id"), employeeId = o.getString("employeeId"),
+        transactionDate = o.getString("transactionDate"), type = LedgerType.valueOf(o.getString("type")),
+        signedAmountPaise = o.getLong("signedAmountPaise"), note = o.stringOrNull("note"),
+        attendanceRecordId = o.stringOrNull("attendanceRecordId"),
+        createdAt = o.getLong("createdAt"), updatedAt = o.getLong("updatedAt")
+    )
+
+    private fun audit(o: JSONObject) = AuditLogEntity(
+        id = o.getLong("id"), entityType = o.getString("entityType"), entityId = o.getString("entityId"),
+        action = o.getString("action"), beforeValue = o.stringOrNull("beforeValue"),
+        afterValue = o.stringOrNull("afterValue"), changedAt = o.getLong("changedAt")
+    )
+}
