@@ -41,8 +41,11 @@ class ReminderReceiver : BroadcastReceiver() {
                     ReminderKind.BACKUP -> {
                         val now = System.currentTimeMillis()
                         val backup = container.backupSettings
-                        val lastBackup = backup.lastBackupAt.value
-                        val hasData = container.database.backupDao().employeeCount() > 0
+                        // A Drive backup counts too, so the reminder only comes when Drive is off or failing.
+                        val drive = container.driveSettings
+                        val lastBackup = maxOf(backup.lastBackupAt.value, if (drive.enabled) drive.lastSuccessAt else 0L)
+                        val hasData = container.database.backupDao().employeeCount() > 0 ||
+                            container.database.registerDao().allParties().isNotEmpty()
                         if (BackupReminderLogic.shouldRemind(now, lastBackup, backup.baselineAt, settings.lastBackupReminderAt, hasData)) {
                             Notifications.postBackupReminder(app, BackupReminderLogic.daysSince(now, lastBackup))
                             settings.lastBackupReminderAt = now

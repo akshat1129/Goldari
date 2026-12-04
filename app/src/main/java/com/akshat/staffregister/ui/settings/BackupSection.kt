@@ -72,8 +72,9 @@ fun BackupSection() {
 
     Column {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        DriveBackupRows(onBusy = { busy = it }, onMessage = { message = it }, onRestoreChosen = { pending = it })
         ListItem(
-            headlineContent = { Text("Last backup") },
+            headlineContent = { Text("Last backup file") },
             supportingContent = {
                 Text(
                     if (lastBackup == 0L) "No backup yet. If this phone is lost or reset, all records are lost."

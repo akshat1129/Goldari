@@ -46,6 +46,7 @@ import com.akshat.staffregister.ui.ledger.LedgerScreen
 import com.akshat.staffregister.ui.register.ArchivedPartiesScreen
 import com.akshat.staffregister.ui.register.PartyAccountScreen
 import com.akshat.staffregister.ui.register.RegisterScreen
+import com.akshat.staffregister.ui.security.PinGate
 import com.akshat.staffregister.ui.settings.InactiveEmployeesScreen
 import com.akshat.staffregister.ui.settings.NotificationPermissionPrompt
 import com.akshat.staffregister.ui.settings.SettingsScreen
@@ -226,18 +227,22 @@ fun StaffNavHost(showPermissionPrompt: Boolean = true) {
                 }
             }
             composable(Routes.REGISTER) {
-                RegisterScreen(
-                    onOpenSettings = openSettings,
-                    onOpenParty = { nav.navigate(Routes.party(it)) },
-                    onOpenArchived = {
-                        origins.origin = TransformOrigin.Center
-                        nav.navigate(Routes.ARCHIVED_PARTIES)
-                    },
-                    bottomBar = bottomBar
-                )
+                PinGate("Register", bottomBar) {
+                    RegisterScreen(
+                        onOpenSettings = openSettings,
+                        onOpenParty = { nav.navigate(Routes.party(it)) },
+                        onOpenArchived = {
+                            origins.origin = TransformOrigin.Center
+                            nav.navigate(Routes.ARCHIVED_PARTIES)
+                        },
+                        bottomBar = bottomBar
+                    )
+                }
             }
             composable(Routes.BILLING) {
-                BillingScreen(onOpenSettings = openSettings, bottomBar = bottomBar)
+                PinGate("Billing", bottomBar) {
+                    BillingScreen(onOpenSettings = openSettings, bottomBar = bottomBar)
+                }
             }
             composable(
                 route = Routes.ACCOUNT,
@@ -257,7 +262,7 @@ fun StaffNavHost(showPermissionPrompt: Boolean = true) {
                 arguments = listOf(navArgument("partyId") { type = NavType.StringType })
             ) { backStackEntry ->
                 val id = backStackEntry.arguments?.getString("partyId")
-                if (id != null) {
+                if (id != null) PinGate("Register") {
                     PartyAccountScreen(
                         partyId = id,
                         onBack = { nav.popBackStack() },
@@ -267,7 +272,9 @@ fun StaffNavHost(showPermissionPrompt: Boolean = true) {
                 }
             }
             composable(Routes.ARCHIVED_PARTIES) {
-                ArchivedPartiesScreen(onOpenParty = { nav.navigate(Routes.party(it)) }, onBack = { nav.popBackStack() })
+                PinGate("Register") {
+                    ArchivedPartiesScreen(onOpenParty = { nav.navigate(Routes.party(it)) }, onBack = { nav.popBackStack() })
+                }
             }
             composable(Routes.SETTINGS) {
                 SettingsScreen(

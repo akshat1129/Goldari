@@ -43,6 +43,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import com.akshat.staffregister.ui.security.SecuritySettingsRows
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -205,6 +206,10 @@ fun SettingsScreen(onBack: () -> Unit, onOpenInactive: () -> Unit) {
                         }
                     )
                 }
+            }
+
+            SettingsSection("Security") {
+                SecuritySettingsRows()
             }
 
             SettingsSection("Backup") {

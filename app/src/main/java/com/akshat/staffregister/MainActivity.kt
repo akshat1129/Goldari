@@ -101,6 +101,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // The PIN lock (scope 12.2) closes again after a minute in the background.
+    override fun onStart() {
+        super.onStart()
+        (application as StaffApp).container.pinLock.onForeground()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        (application as StaffApp).container.pinLock.onBackground()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

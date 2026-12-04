@@ -3,12 +3,16 @@ package com.akshat.staffregister
 import android.content.Context
 import com.akshat.staffregister.data.backup.BackupRepository
 import com.akshat.staffregister.data.backup.BackupSettings
+import com.akshat.staffregister.data.backup.DriveBackupManager
+import com.akshat.staffregister.data.backup.DriveSettings
 import com.akshat.staffregister.data.local.StaffDatabase
 import com.akshat.staffregister.data.repository.AttendanceRepository
 import com.akshat.staffregister.data.repository.EmployeeRepository
 import com.akshat.staffregister.data.repository.LedgerRepository
 import com.akshat.staffregister.data.repository.RegisterRepository
 import com.akshat.staffregister.notifications.ReminderSettings
+import com.akshat.staffregister.security.PinLock
+import com.akshat.staffregister.security.PrefsPinStore
 import com.akshat.staffregister.ui.register.RegisterSettings
 import com.akshat.staffregister.ui.splash.GreetingSettings
 import com.akshat.staffregister.ui.theme.ThemeSettings
@@ -28,6 +32,9 @@ class AppContainer(context: Context) {
     val themeSettings = ThemeSettings(context)
     val greetingSettings = GreetingSettings(context)
     val registerSettings = RegisterSettings(context)
+    val pinLock = PinLock(PrefsPinStore(context))
+    val driveSettings = DriveSettings(context)
+    val driveBackup = DriveBackupManager({ backupRepository.createSnapshot() }, driveSettings)
 
     /** Asks the Attendance register to show a date (from the employee calendar or a notification). */
     val attendanceDateRequest = MutableStateFlow<String?>(null)
