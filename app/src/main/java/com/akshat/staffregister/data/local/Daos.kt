@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Update
 import androidx.room.Upsert
 import com.akshat.staffregister.domain.model.RegisterBook
+import com.akshat.staffregister.domain.model.RegisterEntryType
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -125,7 +126,10 @@ interface AuditDao {
     @Insert suspend fun insert(entry: AuditLogEntity)
 }
 
-/** Parties and register entries. Phase R0 sets out the basics; R1 to R3 add the screens' queries. */
+/** A party's balance: settled-today entries never count (see RegisterBalances). */
+data class PartyBalanceRow(val partyId: String, val balancePaise: Long)
+
+/** Parties and register entries. */
 @Dao
 interface RegisterDao {
     @Insert suspend fun insertParty(party: PartyEntity)
@@ -133,6 +137,35 @@ interface RegisterDao {
 
     @Query("SELECT * FROM parties WHERE id = :id")
     suspend fun getParty(id: String): PartyEntity?
+
+    @Query("SELECT * FROM parties WHERE id = :id")
+    fun observeParty(id: String): Flow<PartyEntity?>
+
+    /** Every party, archived included; the lists filter by book and archive state. */
+    @Query("SELECT * FROM parties ORDER BY name COLLATE NOCASE ASC")
+    fun observeAllParties(): Flow<List<PartyEntity>>
+
+    @Query("SELECT * FROM parties")
+    suspend fun allParties(): List<PartyEntity>
+
+    /** Permanent delete. The foreign key cascades to the party's register entries. */
+    @Query("DELETE FROM parties WHERE id = :id")
+    suspend fun deleteParty(id: String)
+
+    @Query(
+        "SELECT partyId, SUM(signedAmountPaise) AS balancePaise FROM register_entries " +
+            "WHERE partyId IS NOT NULL AND settledToday = 0 GROUP BY partyId"
+    )
+    fun observePartyBalances(): Flow<List<PartyBalanceRow>>
+
+    @Query("SELECT COALESCE(SUM(signedAmountPaise), 0) FROM register_entries WHERE partyId = :partyId AND settledToday = 0")
+    suspend fun partyBalance(partyId: String): Long
+
+    @Query("SELECT type FROM register_entries WHERE partyId = :partyId")
+    suspend fun entryTypesFor(partyId: String): List<RegisterEntryType>
+
+    @Query("SELECT * FROM register_entries WHERE id = :id")
+    suspend fun getEntry(id: String): RegisterEntryEntity?
 
     @Query("SELECT * FROM parties WHERE book = :book AND isArchived = 0 ORDER BY name COLLATE NOCASE ASC")
     fun observeParties(book: RegisterBook): Flow<List<PartyEntity>>

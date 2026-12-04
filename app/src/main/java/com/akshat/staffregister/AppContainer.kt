@@ -7,6 +7,7 @@ import com.akshat.staffregister.data.local.StaffDatabase
 import com.akshat.staffregister.data.repository.AttendanceRepository
 import com.akshat.staffregister.data.repository.EmployeeRepository
 import com.akshat.staffregister.data.repository.LedgerRepository
+import com.akshat.staffregister.data.repository.RegisterRepository
 import com.akshat.staffregister.notifications.ReminderSettings
 import com.akshat.staffregister.ui.splash.GreetingSettings
 import com.akshat.staffregister.ui.theme.ThemeSettings
@@ -19,6 +20,7 @@ class AppContainer(context: Context) {
     val attendanceRepository = AttendanceRepository(database)
     val employeeRepository = EmployeeRepository(database, attendanceRepository)
     val ledgerRepository = LedgerRepository(database)
+    val registerRepository = RegisterRepository(database)
     val reminderSettings = ReminderSettings(context)
     val backupSettings = BackupSettings(context)
     val backupRepository = BackupRepository(database, backupSettings, File(context.filesDir, "backups"))

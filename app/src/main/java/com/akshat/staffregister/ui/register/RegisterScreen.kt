@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -14,15 +12,21 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.akshat.staffregister.domain.model.RegisterBook
 import com.akshat.staffregister.ui.common.ComingSoon
 import com.akshat.staffregister.ui.common.LateralTopBar
 import com.akshat.staffregister.ui.common.horizontalSwipe
 
 private val RegisterTabs = listOf("Daily page", "Register", "Local")
 
-/** The Register lateral. Phase R0 only sets out its three pages; R1 to R3 fill them in. */
+/** The Register lateral: Daily page (Phase R2), the main Register and the Local register. */
 @Composable
-fun RegisterScreen(onOpenSettings: () -> Unit, bottomBar: @Composable () -> Unit) {
+fun RegisterScreen(
+    onOpenSettings: () -> Unit,
+    onOpenParty: (String) -> Unit,
+    onOpenArchived: () -> Unit,
+    bottomBar: @Composable () -> Unit
+) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Scaffold(
         topBar = {
@@ -47,14 +51,8 @@ fun RegisterScreen(onOpenSettings: () -> Unit, bottomBar: @Composable () -> Unit
                     Icons.Default.Today, "Daily page",
                     "Today's credit and payment entries will be written here, just like the paper daily page."
                 )
-                1 -> ComingSoon(
-                    Icons.AutoMirrored.Filled.MenuBook, "Register",
-                    "Customers and suppliers with their running balances will appear here."
-                )
-                else -> ComingSoon(
-                    Icons.Default.Groups, "Local register",
-                    "Small dues from local customers, cleared within a few days, will be kept here."
-                )
+                1 -> PartyListPage(RegisterBook.MAIN, onOpenParty, onOpenArchived)
+                else -> PartyListPage(RegisterBook.LOCAL, onOpenParty, onOpenArchived)
             }
         }
     }

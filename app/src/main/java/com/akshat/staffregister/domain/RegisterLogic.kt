@@ -1,0 +1,163 @@
+package com.akshat.staffregister.domain
+
+import com.akshat.staffregister.domain.model.PartyType
+import com.akshat.staffregister.domain.model.RegisterBook
+import com.akshat.staffregister.domain.model.RegisterEntryType
+
+/** What a party's balance means to the owner. */
+enum class PartyBalanceMeaning { TO_RECEIVE, TO_PAY, ADVANCE, SETTLED }
+
+/** Minimal view of a register entry used by the pure balance logic. Date is YYYY-MM-DD. */
+data class RegisterLine(
+    val date: String,
+    val type: RegisterEntryType,
+    val signedAmountPaise: Long,
+    val settledToday: Boolean = false
+)
+
+/** One row of the Register or Local list. */
+data class PartySummary(
+    val id: String,
+    val name: String,
+    val type: PartyType,
+    val book: RegisterBook,
+    val phone: String?,
+    val note: String?,
+    val isArchived: Boolean,
+    val balancePaise: Long
+)
+
+/** Shop-wide totals shown above a party list. */
+data class RegisterTotals(val toReceivePaise: Long, val toPayPaise: Long)
+
+enum class PartyFilter { ALL, CUSTOMERS, SUPPLIERS }
+enum class PartySort { NAME, BALANCE }
+
+/**
+ * Balances in the register. Positive means money is outstanding (the customer owes the shop, or
+ * the shop owes the supplier); negative means the party paid in advance. Entries marked "settled
+ * today" stay on the daily page only and never change a balance. Always derived, never stored.
+ */
+object RegisterBalances {
+
+    fun balance(lines: List<RegisterLine>): Long = lines.filter { !it.settledToday }.sumOf { it.signedAmountPaise }
+
+    fun meaning(type: PartyType, balancePaise: Long): PartyBalanceMeaning = when {
+        balancePaise == 0L -> PartyBalanceMeaning.SETTLED
+        balancePaise < 0L -> PartyBalanceMeaning.ADVANCE
+        type == PartyType.CUSTOMER -> PartyBalanceMeaning.TO_RECEIVE
+        else -> PartyBalanceMeaning.TO_PAY
+    }
+
+    /** Balance after each line; lines must already be in date order. Settled-today lines leave it unchanged. */
+    fun runningBalances(lines: List<RegisterLine>): List<Long> {
+        var running = 0L
+        return lines.map { if (!it.settledToday) running += it.signedAmountPaise; running }
+    }
+
+    /**
+     * To receive = what customers owe the shop; To pay = what the shop owes suppliers. Advances are
+     * not counted in either, so the totals are the real money still to come in or go out.
+     */
+    fun totals(rows: List<PartySummary>): RegisterTotals = RegisterTotals(
+        toReceivePaise = rows.filter { it.type == PartyType.CUSTOMER && it.balancePaise > 0 }.sumOf { it.balancePaise },
+        toPayPaise = rows.filter { it.type == PartyType.SUPPLIER && it.balancePaise > 0 }.sumOf { it.balancePaise }
+    )
+
+    /**
+     * The balance after a payment or sale of [amountPaise] of [type] (sign from the type).
+     * Used to warn, never to block: "the party will have an advance of ₹X".
+     */
+    fun projected(currentPaise: Long, type: RegisterEntryType, amountPaise: Long): Long =
+        currentPaise + type.sign * amountPaise
+}
+
+/** Search, filter and sort for the Register and Local lists. */
+object PartyListLogic {
+
+    fun apply(rows: List<PartySummary>, query: String, filter: PartyFilter, sort: PartySort): List<PartySummary> {
+        val q = query.trim()
+        val digits = q.filter { it.isDigit() }
+        val filtered = rows.filter { row ->
+            val typeOk = when (filter) {
+                PartyFilter.ALL -> true
+                PartyFilter.CUSTOMERS -> row.type == PartyType.CUSTOMER
+                PartyFilter.SUPPLIERS -> row.type == PartyType.SUPPLIER
+            }
+            typeOk && (q.isEmpty() || matches(row, q, digits))
+        }
+        val byName = compareBy<PartySummary, String>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.id }
+        return when (sort) {
+            PartySort.NAME -> filtered.sortedWith(byName)
+            // Largest amount outstanding first; advances and settled parties at the end.
+            PartySort.BALANCE -> filtered.sortedWith(compareByDescending<PartySummary> { it.balancePaise }.then(byName))
+        }
+    }
+
+    private fun matches(row: PartySummary, q: String, digits: String): Boolean =
+        row.name.contains(q, ignoreCase = true) ||
+            (row.note?.contains(q, ignoreCase = true) == true) ||
+            (digits.length >= 3 && row.phone?.filter { it.isDigit() }?.contains(digits) == true)
+}
+
+/** Rules for parties and their entries. Pure, so they are unit tested. */
+object RegisterRules {
+
+    /** The two everyday entry types offered for a party: goods on credit, and money for them. */
+    fun entryTypesFor(type: PartyType): List<RegisterEntryType> = when (type) {
+        PartyType.CUSTOMER -> listOf(RegisterEntryType.CREDIT_SALE, RegisterEntryType.PAYMENT_RECEIVED)
+        PartyType.SUPPLIER -> listOf(RegisterEntryType.PURCHASE_ON_CREDIT, RegisterEntryType.PAYMENT_MADE)
+    }
+
+    /** Whether an entry of [entryType] may be recorded for a party of [partyType]. */
+    fun allowed(partyType: PartyType, entryType: RegisterEntryType): Boolean =
+        entryType == RegisterEntryType.OPENING_BALANCE || entryType == RegisterEntryType.DISCOUNT ||
+            entryType in entryTypesFor(partyType)
+
+    /**
+     * The stored, signed amount. The owner always types a positive amount. For an opening balance
+     * [outstanding] says which way it goes: true = money is owed (to or by the shop), false = the
+     * party has paid in advance. Fixed-sign types ignore it.
+     */
+    fun signedAmount(type: RegisterEntryType, amountPaise: Long, outstanding: Boolean = true): Long = when (type.sign) {
+        0 -> if (outstanding) amountPaise else -amountPaise
+        else -> type.sign * amountPaise
+    }
+
+    /** Null when the entry is fine, otherwise a message for the owner. */
+    fun entryError(
+        partyType: PartyType,
+        entryType: RegisterEntryType,
+        amountPaise: Long,
+        date: String,
+        today: String
+    ): String? = when {
+        amountPaise <= 0 -> "Enter an amount above 0"
+        !DATE.matches(date) -> "Choose a valid date"
+        date > today -> "Future dates are not allowed"
+        !allowed(partyType, entryType) -> "This kind of entry does not fit this party"
+        else -> null
+    }
+
+    /**
+     * A party's type decides its entry types, so it can only change while the party has nothing
+     * but an opening balance (whose meaning, "money is outstanding", fits either type).
+     */
+    fun canChangeType(entryTypes: List<RegisterEntryType>): Boolean =
+        entryTypes.all { it == RegisterEntryType.OPENING_BALANCE }
+
+    /** Lower case with spaces and punctuation removed, so "Sharma  Stores." and "sharma stores" match. */
+    fun normalizeName(name: String): String = name.lowercase().filter { it.isLetterOrDigit() }
+
+    /** Other parties with the same name (a warning, never a block). */
+    fun sameName(name: String, parties: List<PartySummary>, excludeId: String? = null): List<PartySummary> {
+        val key = normalizeName(name)
+        if (key.isEmpty()) return emptyList()
+        return parties.filter { it.id != excludeId && normalizeName(it.name) == key }
+    }
+
+    /** A settled party is deleted after one confirmation; any balance needs a second, explicit one. */
+    fun deleteConfirmations(balancePaise: Long): Int = if (balancePaise == 0L) 1 else 2
+
+    private val DATE = Regex("""\d{4}-\d{2}-\d{2}""")
+}

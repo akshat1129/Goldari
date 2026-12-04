@@ -43,6 +43,8 @@ import com.akshat.staffregister.ui.common.horizontalSwipe
 import com.akshat.staffregister.ui.common.rememberContainer
 import com.akshat.staffregister.ui.ledger.AccountScreen
 import com.akshat.staffregister.ui.ledger.LedgerScreen
+import com.akshat.staffregister.ui.register.ArchivedPartiesScreen
+import com.akshat.staffregister.ui.register.PartyAccountScreen
 import com.akshat.staffregister.ui.register.RegisterScreen
 import com.akshat.staffregister.ui.settings.InactiveEmployeesScreen
 import com.akshat.staffregister.ui.settings.NotificationPermissionPrompt
@@ -56,6 +58,9 @@ object Routes {
     const val SETTINGS = "settings"
     const val INACTIVE = "inactive"
     const val ACCOUNT = "account/{employeeId}"
+    const val PARTY = "party/{partyId}"
+    const val ARCHIVED_PARTIES = "parties/archived"
+    fun party(partyId: String) = "party/$partyId"
     fun account(employeeId: String) = "account/$employeeId"
 }
 
@@ -221,7 +226,15 @@ fun StaffNavHost(showPermissionPrompt: Boolean = true) {
                 }
             }
             composable(Routes.REGISTER) {
-                RegisterScreen(onOpenSettings = openSettings, bottomBar = bottomBar)
+                RegisterScreen(
+                    onOpenSettings = openSettings,
+                    onOpenParty = { nav.navigate(Routes.party(it)) },
+                    onOpenArchived = {
+                        origins.origin = TransformOrigin.Center
+                        nav.navigate(Routes.ARCHIVED_PARTIES)
+                    },
+                    bottomBar = bottomBar
+                )
             }
             composable(Routes.BILLING) {
                 BillingScreen(onOpenSettings = openSettings, bottomBar = bottomBar)
@@ -238,6 +251,16 @@ fun StaffNavHost(showPermissionPrompt: Boolean = true) {
                         onBack = { nav.popBackStack() }
                     )
                 }
+            }
+            composable(
+                route = Routes.PARTY,
+                arguments = listOf(navArgument("partyId") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val id = backStackEntry.arguments?.getString("partyId")
+                if (id != null) PartyAccountScreen(partyId = id, onBack = { nav.popBackStack() })
+            }
+            composable(Routes.ARCHIVED_PARTIES) {
+                ArchivedPartiesScreen(onOpenParty = { nav.navigate(Routes.party(it)) }, onBack = { nav.popBackStack() })
             }
             composable(Routes.SETTINGS) {
                 SettingsScreen(
