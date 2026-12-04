@@ -29,6 +29,10 @@ object Dates {
     fun shortDisplay(workDate: String): String =
         parse(workDate).format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()))
 
+    /** e.g. "3 Dec", as the paper marks write it */
+    fun dayMonth(workDate: String): String =
+        parse(workDate).format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()))
+
     /** e.g. "November 2026" */
     fun monthLabel(month: YearMonth): String =
         month.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()))

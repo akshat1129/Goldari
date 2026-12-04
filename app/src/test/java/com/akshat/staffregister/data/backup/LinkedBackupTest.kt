@@ -72,4 +72,28 @@ class LinkedBackupTest {
         val unlinked = linked.copy(parties = linked.parties.map { it.copy(linkedPartyId = null) })
         assertTrue(errors(unlinked).isEmpty())
     }
+
+    /** Phase R3: a discount let go with a payment points to it (same party, same date). */
+    private val withDiscount: BackupSnapshot = linked.copy(
+        registerEntries = linked.registerEntries + listOf(
+            RegisterEntryEntity("re10", "p3", null, "2026-11-07", RegisterEntryType.PAYMENT_RECEIVED, -190_000, false, null, 37L, 37L),
+            RegisterEntryEntity("re11", "p3", null, "2026-11-07", RegisterEntryType.DISCOUNT, -10_000, false, null, 37L, 37L, pairedEntryId = "re10")
+        )
+    )
+
+    private fun discountWith(change: (RegisterEntryEntity) -> RegisterEntryEntity) =
+        withDiscount.copy(registerEntries = withDiscount.registerEntries.map { if (it.id == "re11") change(it) else it })
+
+    @Test fun aDiscountJoinedToItsPaymentRoundTripsAndValidates() {
+        assertTrue(errors(withDiscount).isEmpty())
+        assertEquals(withDiscount, BackupCodec.decode(BackupCodec.encode(withDiscount)))
+        assertTrue(errors(discountWith { it.copy(pairedEntryId = null) }).isEmpty())           // a discount on its own is fine
+    }
+
+    @Test fun catchesADiscountThatDoesNotMatchItsPayment() {
+        assertTrue(errors(discountWith { it.copy(pairedEntryId = "ghost") }).isNotEmpty())       // missing payment
+        assertTrue(errors(discountWith { it.copy(entryDate = "2026-11-08") }).isNotEmpty())      // another date
+        assertTrue(errors(discountWith { it.copy(partyId = "p4") }).isNotEmpty())                // another party
+        assertTrue(errors(discountWith { it.copy(pairedEntryId = "re6") }).isNotEmpty())         // joined to a sale
+    }
 }

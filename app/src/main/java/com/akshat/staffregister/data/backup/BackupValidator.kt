@@ -88,6 +88,11 @@ object BackupValidator {
             val isSetOff = e.type == RegisterEntryType.SET_OFF
             val partner = e.pairedEntryId?.let { entries[it] }
             when {
+                // A discount let go with a payment (phase R3) points to that payment: same party, same date.
+                e.type == RegisterEntryType.DISCOUNT -> e.pairedEntryId == null || (
+                    partner != null && e.partyId != null && partner.partyId == e.partyId && partner.entryDate == e.entryDate &&
+                        (partner.type == RegisterEntryType.PAYMENT_RECEIVED || partner.type == RegisterEntryType.PAYMENT_MADE)
+                    )
                 !isSetOff -> e.pairedEntryId == null
                 partner == null -> false
                 else -> partner.type == RegisterEntryType.SET_OFF && partner.pairedEntryId == e.id &&
@@ -95,7 +100,7 @@ object BackupValidator {
                     partner.signedAmountPaise == e.signedAmountPaise && partner.entryDate == e.entryDate
             }
         }
-        if (!pairsOk) errors += "a set-off is not a matching pair across two parties"
+        if (!pairsOk) errors += "a set-off is not a matching pair across two parties, or a discount's payment does not match"
         return errors
     }
 

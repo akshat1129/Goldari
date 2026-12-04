@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.akshat.staffregister.data.repository.PartyDraft
+import com.akshat.staffregister.domain.Clearing
 import com.akshat.staffregister.domain.PartyFilter
 import com.akshat.staffregister.domain.PartySort
 import com.akshat.staffregister.domain.PartySummary
@@ -128,7 +129,7 @@ fun PartyListPage(book: RegisterBook, onOpenParty: (String) -> Unit, onOpenArchi
                 }
             }
             items(state.rows, key = { it.id }) { row ->
-                PartyRow(row, onClick = { onOpenParty(row.id) }, modifier = Modifier.animateItem())
+                PartyRow(row, onClick = { onOpenParty(row.id) }, modifier = Modifier.animateItem(), overdue = row.id in state.overdueIds)
             }
             if (state.archivedCount > 0) {
                 item {
@@ -171,16 +172,19 @@ private fun TotalColumn(label: String, paise: Long, modifier: Modifier) {
     }
 }
 
-/** One party as a card: name, type and phone, the balance and what it means. */
+/**
+ * One party as a card: name, type and phone, the balance and what it means. A Local party with an
+ * overdue sale is highlighted and says so in words.
+ */
 @Composable
-fun PartyRow(row: PartySummary, onClick: () -> Unit, modifier: Modifier = Modifier, showBook: Boolean = false) {
+fun PartyRow(row: PartySummary, onClick: () -> Unit, modifier: Modifier = Modifier, showBook: Boolean = false, overdue: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     val tracker = rememberOriginTracker()
     Surface(
         onClick = { tracker.mark(); onClick() },
         shape = MaterialTheme.shapes.large,
-        color = cs.surfaceContainer,
-        border = BorderStroke(1.dp, cs.outlineVariant),
+        color = if (overdue) cs.errorContainer.copy(alpha = 0.45f) else cs.surfaceContainer,
+        border = BorderStroke(1.dp, if (overdue) cs.error.copy(alpha = 0.5f) else cs.outlineVariant),
         modifier = modifier.then(tracker.modifier).fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -192,6 +196,14 @@ fun PartyRow(row: PartySummary, onClick: () -> Unit, modifier: Modifier = Modifi
                     row.phone
                 ).joinToString(" · ")
                 Text(details, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                if (overdue) {
+                    Text(
+                        "Overdue: a sale not cleared in ${Clearing.OVERDUE_AFTER_DAYS} days",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.onErrorContainer
+                    )
+                }
             }
             Column(horizontalAlignment = Alignment.End) {
                 AnimatedAmountText(abs(row.balancePaise), style = MaterialTheme.typography.titleLarge)

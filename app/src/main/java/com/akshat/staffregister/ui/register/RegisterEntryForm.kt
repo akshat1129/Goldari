@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -54,7 +55,10 @@ import com.akshat.staffregister.core.parseRupeesToPaise
 import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.repository.EntryDraft
 import com.akshat.staffregister.data.repository.PartyDraft
+import com.akshat.staffregister.domain.Clearing
+import com.akshat.staffregister.domain.ClearingLine
 import com.akshat.staffregister.domain.PartyPickerLogic
+import com.akshat.staffregister.domain.PaymentPreview
 import com.akshat.staffregister.domain.PartySummary
 import com.akshat.staffregister.domain.RegisterBalances
 import com.akshat.staffregister.domain.RegisterRules
@@ -88,7 +92,8 @@ private fun RegisterEntryType.oneOffLabel() = if (this == RegisterEntryType.CRED
  *
  * [onCreateParty] adds a party from inside the form ("+ New party") and reports its id.
  * [onSubmit]'s second value is true for "Save & add another": the form then keeps its date and
- * clears the rest for the next entry.
+ * clears the rest for the next entry. Its third is a discount to save with a payment (0 = none).
+ * [loadLines] gives a party's entries for the payment preview (which bills a payment clears).
  */
 @Composable
 fun RegisterEntryForm(
@@ -105,8 +110,9 @@ fun RegisterEntryForm(
     onRememberChoice: (Boolean) -> Unit,
     onCreateParty: (PartyDraft, OpeningBalance?, String?, (String?) -> Unit) -> Unit,
     onDelete: (() -> Unit)? = null,
+    loadLines: suspend (String) -> List<ClearingLine> = { emptyList() },
     onDismiss: () -> Unit,
-    onSubmit: (EntryDraft, Boolean) -> Unit
+    onSubmit: (EntryDraft, Boolean, Long) -> Unit
 ) {
     val startWho: EntryWho? = when {
         editing?.partyId != null -> EntryWho.Party(editing.partyId)
@@ -126,6 +132,8 @@ fun RegisterEntryForm(
     var showPicker by remember { mutableStateOf(false) }
     var newPartyName by remember { mutableStateOf<String?>(null) }
     var savedCount by remember { mutableStateOf(0) }
+    var letGo by remember { mutableStateOf(false) }
+    var lines by remember { mutableStateOf<List<ClearingLine>>(emptyList()) }
     val searchFocus = remember { FocusRequester() }
     val amountFocus = remember { FocusRequester() }
 
@@ -147,6 +155,12 @@ fun RegisterEntryForm(
     val settledNow = oneOff != null || (settled && canSettle)
     val paise = parseRupeesToPaise(amount)?.takeIf { it > 0 }
 
+    // The payment preview (scope 6.2, 7.3): which bills this payment clears, and a small remainder to let go.
+    LaunchedEffect(party?.id, savedCount) { lines = party?.let { loadLines(it.id) } ?: emptyList() }
+    val preview: PaymentPreview? =
+        if (party != null && paise != null && current?.isMoney() == true && lines.isNotEmpty()) Clearing.preview(lines, paise, date, editing?.id) else null
+    val discount = if (editing == null && letGo) preview?.discountOfferPaise ?: 0L else 0L
+
     LaunchedEffect(who) {
         // A short wait lets a closing "New party" dialog hand the window back before the keypad opens.
         delay(150)
@@ -159,6 +173,7 @@ fun RegisterEntryForm(
         amount = ""
         note = ""
         settled = false
+        letGo = false
         amountError = null
         formError = null
     }
@@ -183,7 +198,8 @@ fun RegisterEntryForm(
         if (t.isMoney() != rememberedMoney) onRememberChoice(t.isMoney())
         onSubmit(
             EntryDraft(party?.id, oneOff?.name, t, date, paise, settledNow, note.ifBlank { null }),
-            addAnother
+            addAnother,
+            if (t.isMoney()) discount else 0L
         )
         if (addAnother) {
             savedCount++
@@ -269,12 +285,33 @@ fun RegisterEntryForm(
                             val err = amountError
                             when {
                                 err != null -> Text(err)
-                                paise != null && party != null -> Text(previewSentence(party, current, paise, settledNow, editing))
+                                paise != null && party != null -> Text(previewSentence(party, current, paise + discount, settledNow, editing))
                                 paise != null && oneOff != null -> Text("Kept on the daily page only.")
                             }
                         },
                         modifier = Modifier.fillMaxWidth().focusRequester(amountFocus)
                     )
+                    preview?.let { pv ->
+                        paymentPreviewText(pv)?.let {
+                            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 4.dp))
+                        }
+                        if (editing == null && pv.discountOfferPaise > 0) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable { letGo = !letGo }.padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = letGo, onCheckedChange = { letGo = it })
+                                Column(Modifier.weight(1f)) {
+                                    Text("Let ${formatInr(pv.discountOfferPaise)} go as discount", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "Saved with the payment; the ${pv.partlyDate?.let { Dates.dayMonth(it) } ?: ""} bill then shows as cleared.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (canSettle) {
                         Row(
                             Modifier.fillMaxWidth().clickable(enabled = oneOff == null) { settled = !settled }.padding(vertical = 4.dp),

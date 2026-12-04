@@ -52,6 +52,9 @@ import com.akshat.staffregister.ui.ledger.DeleteTransactionDialog
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+/** Changed from the party's account (they need its balance), so tapping one on the daily page opens it. */
+private val ACCOUNT_ONLY = setOf(RegisterEntryType.OPENING_BALANCE, RegisterEntryType.SET_OFF, RegisterEntryType.DISCOUNT)
+
 private sealed interface DailyForm {
     data class Add(val origin: Offset?) : DailyForm
     data class Edit(val entry: RegisterEntryEntity) : DailyForm
@@ -60,7 +63,7 @@ private sealed interface DailyForm {
 /**
  * The daily page (scope 6.1): a date bar, Money in / Money out for that day, the day's entries in
  * the order they were written, and a large Add entry button. Tapping an entry opens it for editing.
- * Opening balances and set-offs are changed from the party's account, so tapping one opens it.
+ * Opening balances, set-offs and discounts are changed from the party's account, so tapping one opens it.
  */
 @Composable
 fun DailyPage(onOpenParty: (String) -> Unit) {
@@ -126,7 +129,7 @@ fun DailyPage(onOpenParty: (String) -> Unit) {
                     row,
                     onClick = {
                         val e = row.entry
-                        if ((e.type == RegisterEntryType.OPENING_BALANCE || e.type == RegisterEntryType.SET_OFF) && e.partyId != null) {
+                        if (e.type in ACCOUNT_ONLY && e.partyId != null) {
                             onOpenParty(e.partyId)
                         } else {
                             form = DailyForm.Edit(e)
@@ -162,9 +165,10 @@ fun DailyPage(onOpenParty: (String) -> Unit) {
             onCreateParty = { draft, opening, linkTo, onAdded -> vm.addParty(draft, opening, linkTo, onAdded) },
             onDelete = editing?.let { e -> { form = null; confirmDelete = e } },
             onDismiss = { form = null },
-            onSubmit = { draft, addAnother ->
+            loadLines = { vm.clearingLines(it) },
+            onSubmit = { draft, addAnother, discount ->
                 if (editing == null) {
-                    vm.add(draft) { id ->
+                    vm.add(draft, discount) { id ->
                         if (id != null) showUndo("${formatInr(draft.amountPaise)} ${draft.type.label().lowercase()} saved") { vm.delete(id) }
                     }
                     // Back-dated entries belong to their own day: show that day.

@@ -182,6 +182,9 @@ interface RegisterDao {
     @Query("SELECT * FROM register_entries WHERE partyId = :partyId ORDER BY entryDate ASC, createdAt ASC, rowid ASC")
     fun observeEntriesFor(partyId: String): Flow<List<RegisterEntryEntity>>
 
+    @Query("SELECT * FROM register_entries WHERE partyId = :partyId ORDER BY entryDate ASC, createdAt ASC, rowid ASC")
+    suspend fun entriesFor(partyId: String): List<RegisterEntryEntity>
+
     /** Parties most recently written to, newest first (for the entry form's party search). */
     @Query(
         "SELECT partyId FROM register_entries WHERE partyId IS NOT NULL " +
@@ -192,9 +195,20 @@ interface RegisterDao {
     /** The other halves (on the linked side) of this party's set-offs. */
     @Query(
         "SELECT * FROM register_entries WHERE pairedEntryId IN " +
-            "(SELECT id FROM register_entries WHERE partyId = :partyId)"
+            "(SELECT id FROM register_entries WHERE partyId = :partyId) AND partyId != :partyId"
     )
     suspend fun setOffPartnersOf(partyId: String): List<RegisterEntryEntity>
+
+    /** Entries joined to this one: a discount let go with a payment, or the other half of a set-off. */
+    @Query("SELECT * FROM register_entries WHERE pairedEntryId = :id")
+    suspend fun entriesPairedTo(id: String): List<RegisterEntryEntity>
+
+    /** Every entry of the active parties in one book, in register order (for the overdue check). */
+    @Query(
+        "SELECT e.* FROM register_entries e JOIN parties p ON p.id = e.partyId " +
+            "WHERE p.book = :book AND p.isArchived = 0 ORDER BY e.entryDate ASC, e.createdAt ASC, e.rowid ASC"
+    )
+    fun observeEntriesInBook(book: RegisterBook): Flow<List<RegisterEntryEntity>>
 
     @Query("UPDATE parties SET linkedPartyId = NULL, updatedAt = :now WHERE linkedPartyId = :partyId")
     suspend fun clearLinksTo(partyId: String, now: Long)

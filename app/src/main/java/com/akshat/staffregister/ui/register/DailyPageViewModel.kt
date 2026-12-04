@@ -7,6 +7,7 @@ import com.akshat.staffregister.core.Dates
 import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.repository.DailyEntry
 import com.akshat.staffregister.data.repository.EntryDraft
+import com.akshat.staffregister.domain.ClearingLine
 import com.akshat.staffregister.data.repository.PartyDraft
 import com.akshat.staffregister.domain.DailyPageLogic
 import com.akshat.staffregister.domain.DailyTotals
@@ -70,9 +71,14 @@ class DailyPageViewModel(container: AppContainer) : ViewModel() {
         if (value <= Dates.today()) date.value = value
     }
 
-    fun add(draft: EntryDraft, onSaved: (String?) -> Unit = {}) {
-        viewModelScope.launch { onSaved(repo.addEntry(draft)) }
+    /** Saves the entry, with a discount let go alongside a payment when [discountPaise] is above 0. */
+    fun add(draft: EntryDraft, discountPaise: Long = 0L, onSaved: (String?) -> Unit = {}) {
+        viewModelScope.launch {
+            onSaved(if (discountPaise > 0) repo.addPaymentWithDiscount(draft, discountPaise) else repo.addEntry(draft))
+        }
     }
+
+    suspend fun clearingLines(partyId: String): List<ClearingLine> = repo.clearingLines(partyId)
 
     fun update(id: String, draft: EntryDraft, onSaved: (RegisterEntryEntity?) -> Unit = {}) {
         viewModelScope.launch { onSaved(repo.updateEntry(id, draft)) }

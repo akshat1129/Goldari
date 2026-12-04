@@ -8,7 +8,16 @@ import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.repository.EntryDraft
 import com.akshat.staffregister.data.repository.PartyDeletePreview
 import com.akshat.staffregister.data.repository.PartyDraft
+import com.akshat.staffregister.core.Dates
+import com.akshat.staffregister.data.repository.toClearingLine
+import com.akshat.staffregister.domain.BillState
+import com.akshat.staffregister.domain.BillStatus
+import com.akshat.staffregister.domain.Clearing
+import com.akshat.staffregister.domain.ClearingLine
+import com.akshat.staffregister.domain.CreditStatus
 import com.akshat.staffregister.domain.PartySummary
+import com.akshat.staffregister.domain.model.RegisterBook
+import com.akshat.staffregister.domain.model.RegisterEntryType
 import com.akshat.staffregister.domain.RegisterBalances
 import com.akshat.staffregister.domain.RegisterLine
 import com.akshat.staffregister.domain.RegisterRules
@@ -21,15 +30,34 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** One history line with the balance after it. */
-data class PartyEntryRow(val entry: RegisterEntryEntity, val runningPaise: Long)
+/**
+ * One history line with the balance after it and its clearing state (scope 7.2): [bill] for a sale,
+ * purchase or owed opening balance; [credit] for a payment, discount, set-off or opening advance.
+ * [overdueDays] is set on an overdue bill of a Local party.
+ */
+data class PartyEntryRow(
+    val entry: RegisterEntryEntity,
+    val runningPaise: Long,
+    val bill: BillStatus? = null,
+    val credit: CreditStatus? = null,
+    val clearedByType: RegisterEntryType? = null,
+    val overdueDays: Long? = null
+)
+
+/** The account's history filter (scope 6.4): everything, bills not yet paid, or a date range. */
+enum class HistoryFilter { ALL, OPEN_BILLS, DATES }
 
 data class PartyAccountUiState(
     val isLoading: Boolean = true,
     val party: PartyEntity? = null,
     val balancePaise: Long = 0L,
-    /** Newest first, as in the staff ledger. */
+    /** Newest first, as in the staff ledger: every entry. */
     val rows: List<PartyEntryRow> = emptyList(),
+    val filter: HistoryFilter = HistoryFilter.ALL,
+    /** First and last day (inclusive) when [filter] is DATES. */
+    val range: Pair<String, String>? = null,
+    /** The entries as the clearing rules see them, oldest first (for the payment preview). */
+    val clearingLines: List<ClearingLine> = emptyList(),
     val canChangeType: Boolean = true,
     val allParties: List<PartySummary> = emptyList(),
     /** This party as a summary (with its balance and link). */
@@ -38,6 +66,14 @@ data class PartyAccountUiState(
     val linked: PartySummary? = null
 ) {
     val sides: LinkedSides? get() = if (summary != null && linked != null) LinkedSides.of(summary, linked) else null
+
+    /** The rows the filter lets through. Running balances stay those of the full history. */
+    val visibleRows: List<PartyEntryRow>
+        get() = when (filter) {
+            HistoryFilter.ALL -> rows
+            HistoryFilter.OPEN_BILLS -> rows.filter { it.bill != null && it.bill.state != BillState.CLEARED }
+            HistoryFilter.DATES -> range?.let { (from, to) -> rows.filter { it.entry.entryDate in from..to } } ?: rows
+        }
 }
 
 class PartyAccountViewModel(container: AppContainer, private val partyId: String) : ViewModel() {
@@ -51,17 +87,36 @@ class PartyAccountViewModel(container: AppContainer, private val partyId: String
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    private val filter = MutableStateFlow(HistoryFilter.ALL)
+    private val range = MutableStateFlow<Pair<String, String>?>(null)
+
     val uiState: StateFlow<PartyAccountUiState> = combine(
-        repo.observeParty(partyId), repo.observeEntries(partyId), repo.observeParties()
-    ) { party, entries, all ->
+        repo.observeParty(partyId), repo.observeEntries(partyId), repo.observeParties(), filter, range
+    ) { party, entries, all, f, r ->
         val lines = entries.map { RegisterLine(it.entryDate, it.type, it.signedAmountPaise, it.settledToday) }
         val running = RegisterBalances.runningBalances(lines)
         val summary = all.firstOrNull { it.id == partyId }
+        val clearingLines = entries.map { it.toClearingLine() }
+        val clearing = Clearing.clear(clearingLines)
+        val typeById = entries.associate { it.id to it.type }
+        val today = Dates.today()
+        val local = party?.book == RegisterBook.LOCAL
         PartyAccountUiState(
             isLoading = false,
             party = party,
             balancePaise = RegisterBalances.balance(lines),
-            rows = entries.mapIndexed { i, e -> PartyEntryRow(e, running[i]) }.asReversed(),
+            rows = entries.mapIndexed { i, e ->
+                val bill = clearing.bills[e.id]
+                val overdue = bill != null && local && Clearing.isOverdue(e.entryDate, bill.state, today)
+                PartyEntryRow(
+                    e, running[i], bill, clearing.credits[e.id],
+                    clearedByType = bill?.clearedBy?.let { typeById[it] },
+                    overdueDays = if (overdue) Dates.daysBetween(e.entryDate, today) else null
+                )
+            }.asReversed(),
+            filter = f,
+            range = r,
+            clearingLines = clearingLines,
             canChangeType = RegisterRules.canChangeType(entries.map { it.type }, linked = party?.linkedPartyId != null),
             allParties = all,
             summary = summary,
@@ -69,7 +124,28 @@ class PartyAccountViewModel(container: AppContainer, private val partyId: String
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PartyAccountUiState())
 
+    fun setFilter(value: HistoryFilter) {
+        filter.value = value
+    }
+
+    /** Shows only [from]..[to] (inclusive), or everything again when null. */
+    fun setRange(value: Pair<String, String>?) {
+        range.value = value
+        filter.value = if (value == null) HistoryFilter.ALL else HistoryFilter.DATES
+    }
+
     // ----- entries (each reports what an Undo needs) -----
+
+    /** A payment with a small remainder let go as a discount, saved together. Reports the payment's id. */
+    fun addPaymentWithDiscount(draft: EntryDraft, discountPaise: Long, onSaved: (String?) -> Unit = {}) {
+        viewModelScope.launch { onSaved(repo.addPaymentWithDiscount(draft, discountPaise)) }
+    }
+
+    fun updateDiscount(id: String, amountPaise: Long, note: String?, onSaved: (RegisterEntryEntity?) -> Unit = {}) {
+        viewModelScope.launch { onSaved(repo.updateDiscount(id, amountPaise, note)) }
+    }
+
+    suspend fun clearingLines(id: String): List<ClearingLine> = repo.clearingLines(id)
 
     fun addDraft(draft: EntryDraft, onSaved: (String?) -> Unit = {}) {
         viewModelScope.launch { onSaved(repo.addEntry(draft)) }

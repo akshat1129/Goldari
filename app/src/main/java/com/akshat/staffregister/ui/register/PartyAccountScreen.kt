@@ -1,6 +1,7 @@
 package com.akshat.staffregister.ui.register
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +52,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +64,7 @@ import com.akshat.staffregister.core.formatInr
 import com.akshat.staffregister.core.paiseToInput
 import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.repository.PartyDraft
+import com.akshat.staffregister.domain.BillState
 import com.akshat.staffregister.domain.LinkRules
 import com.akshat.staffregister.domain.RegisterBalances
 import com.akshat.staffregister.domain.RegisterRules
@@ -113,6 +116,8 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit, onOpenParty: (String
     var editSetOff by remember { mutableStateOf<RegisterEntryEntity?>(null) }
     var showLink by remember { mutableStateOf(false) }
     var showUnlink by remember { mutableStateOf(false) }
+    var showRange by remember { mutableStateOf(false) }
+    var editDiscount by remember { mutableStateOf<RegisterEntryEntity?>(null) }
 
     fun showUndo(message: String, onUndo: () -> Unit) {
         scope.launch {
@@ -238,12 +243,33 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit, onOpenParty: (String
             item {
                 Text("History", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp))
             }
-            if (state.rows.isEmpty()) {
+            if (state.rows.isNotEmpty()) {
                 item {
-                    Text("Nothing recorded yet.", color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                    HistoryFilterRow(
+                        filter = state.filter,
+                        range = state.range,
+                        openBills = state.rows.count { it.bill != null && it.bill.state != BillState.CLEARED },
+                        onFilter = { vm.setFilter(it) },
+                        onPickDates = { showRange = true },
+                        onClearDates = { vm.setRange(null) }
+                    )
                 }
             }
-            items(state.rows, key = { it.entry.id }) { row ->
+            val visible = state.visibleRows
+            if (visible.isEmpty()) {
+                item {
+                    Text(
+                        when {
+                            state.rows.isEmpty() -> "Nothing recorded yet."
+                            state.filter == HistoryFilter.OPEN_BILLS -> "No open bills: everything is cleared."
+                            else -> "Nothing recorded in these dates."
+                        },
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                    )
+                }
+            }
+            items(visible, key = { it.entry.id }) { row ->
                 Column(Modifier.animateItem()) {
                     EntryRow(row, onClick = { actionEntry = row.entry })
                     HorizontalDivider(Modifier.padding(horizontal = 20.dp))
@@ -292,12 +318,14 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit, onOpenParty: (String
                 editing = editing,
                 onRememberChoice = { vm.lastChoiceMoney = it },
                 onCreateParty = { _, _, _, _ -> },
+                loadLines = { vm.clearingLines(it) },
                 onDismiss = { formMode = null },
-                onSubmit = { draft, _ ->
+                onSubmit = { draft, _, discount ->
                     if (editing == null) {
-                        vm.addDraft(draft) { id ->
-                            if (id != null) showUndo("${formatInr(draft.amountPaise)} ${draft.type.label().lowercase()} recorded") { vm.deleteEntry(id) }
-                        }
+                        val message = "${formatInr(draft.amountPaise)} ${draft.type.label().lowercase()} recorded" +
+                            if (discount > 0) " with ${formatInr(discount)} discount" else ""
+                        val onSaved: (String?) -> Unit = { id -> if (id != null) showUndo(message) { vm.deleteEntry(id) } }
+                        if (discount > 0) vm.addPaymentWithDiscount(draft, discount, onSaved) else vm.addDraft(draft, onSaved)
                     } else {
                         vm.updateDraft(editing.id, draft) { previous ->
                             if (previous != null) showUndo("Entry updated") { vm.revertEntry(previous) }
@@ -340,7 +368,9 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit, onOpenParty: (String
         TransactionActionSheet(
             summary = "${e.type.label()} · ${formatInr(abs(e.signedAmountPaise))} · ${Dates.shortDisplay(e.entryDate)}",
             onEdit = {
-                if (e.type == RegisterEntryType.SET_OFF) {
+                if (e.type == RegisterEntryType.DISCOUNT) {
+                    editDiscount = e
+                } else if (e.type == RegisterEntryType.SET_OFF) {
                     if (state.sides != null) editSetOff = e
                     else vm.reportError("This set-off was made while ${party?.name ?: "the party"} was linked. Delete it here, or link the two again to edit it.")
                 } else {
@@ -355,8 +385,15 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit, onOpenParty: (String
 
     val toDelete = deleteEntry
     if (toDelete != null && party != null) {
-        val after = state.balancePaise - (if (toDelete.settledToday) 0L else toDelete.signedAmountPaise)
-        val bothSides = if (toDelete.type == RegisterEntryType.SET_OFF) " It is removed from both sides." else ""
+        // A payment's discount goes with it, so the balance afterwards adds both back.
+        val discountWith = state.rows.filter { it.entry.type == RegisterEntryType.DISCOUNT && it.entry.pairedEntryId == toDelete.id }
+            .sumOf { abs(it.entry.signedAmountPaise) }
+        val after = state.balancePaise - (if (toDelete.settledToday) 0L else toDelete.signedAmountPaise) + discountWith
+        val bothSides = when {
+            toDelete.type == RegisterEntryType.SET_OFF -> " It is removed from both sides."
+            discountWith > 0 -> " The ${formatInr(discountWith)} discount let go with it is deleted too."
+            else -> ""
+        }
         DeleteTransactionDialog(
             text = "Delete the ${toDelete.type.label().lowercase()} of ${formatInr(abs(toDelete.signedAmountPaise))} " +
                 "dated ${Dates.shortDisplay(toDelete.entryDate)}?$bothSides Afterwards: ${balanceSentence(party.name, party.type, after)}.",
@@ -366,6 +403,24 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit, onOpenParty: (String
                 deleteEntry = null
             }
         )
+    }
+
+    editDiscount?.let { d ->
+        DiscountDialog(
+            amountPaise = abs(d.signedAmountPaise),
+            note = d.note,
+            paymentDate = d.pairedEntryId?.let { pid -> state.rows.firstOrNull { it.entry.id == pid }?.entry?.entryDate },
+            onDismiss = { editDiscount = null },
+            onDelete = { editDiscount = null; deleteEntry = d },
+            onSubmit = { amount, note ->
+                vm.updateDiscount(d.id, amount, note) { previous -> if (previous != null) showUndo("Discount updated") { vm.revertEntry(previous) } }
+                editDiscount = null
+            }
+        )
+    }
+
+    if (showRange) {
+        HistoryRangeDialog(initial = state.range, onPick = { vm.setRange(it) }, onDismiss = { showRange = false })
     }
 
     // ----- the party -----
@@ -522,13 +577,28 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit, onOpenParty: (String
     }
 }
 
-/** One history line: what, when, the amount and the balance after it. */
+/**
+ * One history line: what, when, the amount and the balance after it, with its clearing state
+ * (scope 7.2). Bills cleared earlier are faded; the ✓ lines match the paper marks; an overdue Local
+ * bill is highlighted.
+ */
 @Composable
 private fun EntryRow(row: PartyEntryRow, onClick: () -> Unit) {
     val e = row.entry
     val cs = MaterialTheme.colorScheme
+    val bill = row.bill
+    val faded = bill != null && bill.state == BillState.CLEARED && !bill.marked
+    val clearing = when {
+        bill != null -> billClearingText(bill, row.clearedByType, row.overdueDays)
+        else -> row.credit?.let { creditClearingText(it) }
+    }
+    val marked = clearing?.startsWith("✓") == true
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth()
+            .background(if (row.overdueDays != null) cs.errorContainer.copy(alpha = 0.45f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .alpha(if (faded) 0.55f else 1f),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
@@ -538,6 +608,18 @@ private fun EntryRow(row: PartyEntryRow, onClick: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.onSurfaceVariant
             )
+            clearing?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = if (marked || row.overdueDays != null) FontWeight.SemiBold else FontWeight.Normal,
+                    color = when {
+                        row.overdueDays != null -> cs.onErrorContainer
+                        marked -> cs.primary
+                        else -> cs.onSurfaceVariant
+                    }
+                )
+            }
         }
         Column(horizontalAlignment = Alignment.End) {
             Text(

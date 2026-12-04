@@ -1,8 +1,14 @@
 package com.akshat.staffregister.ui.register
 
+import com.akshat.staffregister.domain.BillState
+import com.akshat.staffregister.domain.BillStatus
+import com.akshat.staffregister.domain.CreditStatus
+import com.akshat.staffregister.domain.PaymentPreview
 import com.akshat.staffregister.domain.model.PartyType
+import com.akshat.staffregister.domain.model.RegisterEntryType
 import com.akshat.staffregister.domain.model.RegisterBook
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** The plain sentences the owner reads about a balance. */
@@ -50,5 +56,41 @@ class RegisterLabelsTest {
         assertEquals("Settled", dailyTag(true, null))
         assertEquals("Register", dailyTag(false, RegisterBook.MAIN))
         assertEquals("Local", dailyTag(false, RegisterBook.LOCAL))
+    }
+
+    @Test fun clearingMarksReadLikeThePaper() {
+        assertEquals("Open", billClearingText(BillStatus(BillState.OPEN, 100)))
+        assertEquals("Partly paid · ₹25,500 still due", billClearingText(BillStatus(BillState.PARTLY_PAID, 2_550_000)))
+        assertEquals("Cleared", billClearingText(BillStatus(BillState.CLEARED, 0, "p", "2026-12-10")))
+        assertEquals(
+            "✓ Cleared by payment of 10 Dec",
+            billClearingText(BillStatus(BillState.CLEARED, 0, "p", "2026-12-10", marked = true), RegisterEntryType.PAYMENT_RECEIVED)
+        )
+        assertEquals(
+            "✓ Cleared by set-off of 6 Dec",
+            billClearingText(BillStatus(BillState.CLEARED, 0, "s", "2026-12-06", marked = true), RegisterEntryType.SET_OFF)
+        )
+        assertEquals("Open · overdue, 5 days", billClearingText(BillStatus(BillState.OPEN, 100), overdueDays = 5))
+        assertEquals("✓ Cleared up to 3 Dec", creditClearingText(CreditStatus(clearedUpTo = "2026-12-03")))
+        assertEquals("✓ Cleared up to 3 Dec · ₹4,500 left as advance", creditClearingText(CreditStatus(clearedUpTo = "2026-12-03", unusedPaise = 450_000)))
+        assertEquals("Towards the 1 Dec bill", creditClearingText(CreditStatus(partlyTowards = "2026-12-01")))
+        assertNull(creditClearingText(CreditStatus()))
+    }
+
+    @Test fun paymentPreviewWords() {
+        assertEquals(
+            "Clears the 1 Dec and 2 Dec bills. ₹500 still due on the 3 Dec bill.",
+            paymentPreviewText(PaymentPreview(listOf("2026-12-01", "2026-12-02"), "2026-12-03", 50_000, 0, 50_000))
+        )
+        assertEquals(
+            "Clears the 1 Dec, 2 Dec and 3 Dec bills. ₹4,500 left as advance.",
+            paymentPreviewText(PaymentPreview(listOf("2026-12-01", "2026-12-02", "2026-12-03"), null, 0, 450_000, 0))
+        )
+        assertEquals(
+            "Clears 4 bills, 1 Dec to 4 Dec.",
+            paymentPreviewText(PaymentPreview(listOf("2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"), null, 0, 0, 0))
+        )
+        assertEquals("Clears the 1 Dec bill.", paymentPreviewText(PaymentPreview(listOf("2026-12-01"), null, 0, 0, 0)))
+        assertNull(paymentPreviewText(PaymentPreview(emptyList(), null, 0, 0, 0)))
     }
 }

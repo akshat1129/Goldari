@@ -7,6 +7,7 @@ import com.akshat.staffregister.data.local.AuditLogEntity
 import com.akshat.staffregister.data.local.PartyEntity
 import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.local.StaffDatabase
+import com.akshat.staffregister.domain.ClearingLine
 import com.akshat.staffregister.domain.LinkRules
 import com.akshat.staffregister.domain.PartySummary
 import com.akshat.staffregister.domain.RegisterRules
@@ -48,6 +49,9 @@ data class EntryDraft(
     val outstanding: Boolean = true
 )
 
+/** The entry as the clearing rules see it. */
+fun RegisterEntryEntity.toClearingLine() = ClearingLine(id, entryDate, type, signedAmountPaise, settledToday, pairedEntryId)
+
 /** One line of the daily page: the entry with its party's name and book (null for a one-off name). */
 data class DailyEntry(val entry: RegisterEntryEntity, val name: String, val book: RegisterBook?, val partyType: PartyType?)
 
@@ -70,6 +74,12 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
 
     /** A party's entries in date order (then the order they were written). */
     fun observeEntries(partyId: String): Flow<List<RegisterEntryEntity>> = dao.observeEntriesFor(partyId)
+
+    /** A party's entries as the clearing rules see them, in register order (for the payment preview). */
+    suspend fun clearingLines(partyId: String): List<ClearingLine> = dao.entriesFor(partyId).map { it.toClearingLine() }
+
+    /** Every entry of a book's active parties, in register order. */
+    fun observeEntriesInBook(book: RegisterBook): Flow<List<RegisterEntryEntity>> = dao.observeEntriesInBook(book)
 
     /** Parties most recently written to, newest first. */
     fun observeRecentPartyIds(): Flow<List<String>> = dao.observeRecentPartyIds()
@@ -301,6 +311,37 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
         entry.id
     }
 
+    /**
+     * A payment and the small remainder let go as a discount (scope 7.3), saved together in one
+     * transaction. The discount is joined to the payment, so it moves and is deleted with it.
+     * Returns the payment's id, or null if either is not valid.
+     */
+    suspend fun addPaymentWithDiscount(draft: EntryDraft, discountPaise: Long): String? = db.withTransaction {
+        if (draft.type != RegisterEntryType.PAYMENT_RECEIVED && draft.type != RegisterEntryType.PAYMENT_MADE) return@withTransaction null
+        if (discountPaise <= 0 || draft.partyId == null) return@withTransaction null
+        val paymentId = addEntry(draft) ?: return@withTransaction null
+        val now = System.currentTimeMillis()
+        val discount = RegisterEntryEntity(
+            id = UUID.randomUUID().toString(), partyId = draft.partyId, entryDate = draft.date,
+            type = RegisterEntryType.DISCOUNT, signedAmountPaise = -discountPaise,
+            note = "Let go with the payment", createdAt = now, updatedAt = now, pairedEntryId = paymentId
+        )
+        dao.insertEntry(discount)
+        audit("register_entry", discount.id, "ADDED", null, describe(discount, partyName(discount)), now)
+        paymentId
+    }
+
+    /** Changes a discount's amount and note (its date and party follow its payment). Returns it as it was. */
+    suspend fun updateDiscount(id: String, amountPaise: Long, note: String?): RegisterEntryEntity? = db.withTransaction {
+        val old = dao.getEntry(id) ?: return@withTransaction null
+        if (old.type != RegisterEntryType.DISCOUNT || amountPaise <= 0) return@withTransaction null
+        val now = System.currentTimeMillis()
+        val updated = old.copy(signedAmountPaise = -amountPaise, note = note?.trim()?.ifEmpty { null }, updatedAt = now)
+        dao.updateEntry(updated)
+        audit("register_entry", id, "EDITED", describe(old, partyName(old)), describe(updated, partyName(updated)), now)
+        old
+    }
+
     /** For a known party (party account): an everyday entry, not settled today. */
     suspend fun addEntry(
         partyId: String,
@@ -328,7 +369,27 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
         )
         dao.updateEntry(updated)
         audit("register_entry", id, "EDITED", describe(old, partyName(old)), describe(updated, partyName(updated)), now)
+        discountsFollow(updated, now)
         old
+    }
+
+    /**
+     * A discount let go with a payment follows the payment's date and party. If the entry is no
+     * longer a payment, the discount stands alone (still counted, no longer joined).
+     */
+    private suspend fun discountsFollow(payment: RegisterEntryEntity, now: Long) {
+        val stillPayment = payment.type == RegisterEntryType.PAYMENT_RECEIVED || payment.type == RegisterEntryType.PAYMENT_MADE
+        dao.entriesPairedTo(payment.id).filter { it.type == RegisterEntryType.DISCOUNT }.forEach { d ->
+            val moved = if (stillPayment && payment.partyId != null && !payment.settledToday) {
+                d.copy(entryDate = payment.entryDate, partyId = payment.partyId)
+            } else {
+                d.copy(pairedEntryId = null)
+            }
+            if (moved != d) {
+                dao.updateEntry(moved.copy(updatedAt = now))
+                audit("register_entry", d.id, "EDITED", describe(d, null), describe(moved, null), now)
+            }
+        }
     }
 
     /** Edit keeping the entry's party and its "settled today" mark (when the new type allows it). */
@@ -357,17 +418,20 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
                 val current = dao.getEntry(p.id) ?: return@forEach
                 dao.updateEntry(p.copy(updatedAt = now))
                 audit("register_entry", p.id, "REVERTED", describe(current, null), describe(p, null), now)
+                discountsFollow(p, now)
             }
         }
     }
 
     /**
-     * Deletes an entry; for a set-off, both halves. Returns what was deleted (so it can be
-     * restored), or an empty list if nothing was deleted.
+     * Deletes an entry; for a set-off, both halves; for a payment, the discount let go with it.
+     * Returns what was deleted (so it can be restored), or an empty list if nothing was deleted.
      */
     suspend fun deleteEntry(id: String): List<RegisterEntryEntity> = db.withTransaction {
         val old = dao.getEntry(id) ?: return@withTransaction emptyList()
-        val all = listOfNotNull(old, old.pairedEntryId?.let { dao.getEntry(it) })
+        val partner = if (old.type == RegisterEntryType.SET_OFF) old.pairedEntryId?.let { dao.getEntry(it) } else null
+        val discounts = dao.entriesPairedTo(id).filter { it.type == RegisterEntryType.DISCOUNT }
+        val all = listOfNotNull(old, partner) + discounts
         val now = System.currentTimeMillis()
         all.forEach { e ->
             val name = partyName(e)

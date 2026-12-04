@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.akshat.staffregister.AppContainer
 import com.akshat.staffregister.core.Dates
 import com.akshat.staffregister.data.repository.PartyDraft
+import com.akshat.staffregister.data.repository.toClearingLine
+import com.akshat.staffregister.domain.Clearing
 import com.akshat.staffregister.domain.PartyFilter
 import com.akshat.staffregister.domain.PartyListLogic
 import com.akshat.staffregister.domain.PartySort
@@ -16,6 +18,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -31,7 +35,9 @@ data class PartyListUiState(
     val bookPartyCount: Int = 0,
     val archivedCount: Int = 0,
     /** Every party in both books, for the same-name warning. */
-    val allParties: List<PartySummary> = emptyList()
+    val allParties: List<PartySummary> = emptyList(),
+    /** Local parties with a sale not cleared more than 3 days after its date (scope 5.5). */
+    val overdueIds: Set<String> = emptySet()
 )
 
 /** The Register (main book) or Local list. One instance per book. */
@@ -41,7 +47,18 @@ class PartyListViewModel(container: AppContainer, private val book: RegisterBook
     private val filter = MutableStateFlow(PartyFilter.ALL)
     private val sort = MutableStateFlow(PartySort.NAME)
 
-    val uiState: StateFlow<PartyListUiState> = combine(repo.observeParties(), query, filter, sort) { all, q, f, s ->
+    /** Only the Local register highlights overdue sales, so the main register does not read every entry. */
+    private val overdue = if (book == RegisterBook.LOCAL) {
+        repo.observeEntriesInBook(book).map { entries ->
+            entries.groupBy { it.partyId }.filter { (_, list) ->
+                Clearing.overdueBills(list.map { it.toClearingLine() }, Dates.today()).isNotEmpty()
+            }.keys.filterNotNull().toSet()
+        }
+    } else {
+        flowOf(emptySet())
+    }
+
+    val uiState: StateFlow<PartyListUiState> = combine(repo.observeParties(), query, filter, sort, overdue) { all, q, f, s, od ->
         val inBook = all.filter { it.book == book }
         val active = inBook.filter { !it.isArchived }
         PartyListUiState(
@@ -53,7 +70,8 @@ class PartyListViewModel(container: AppContainer, private val book: RegisterBook
             totals = RegisterBalances.totals(active),
             bookPartyCount = active.size,
             archivedCount = inBook.count { it.isArchived },
-            allParties = all
+            allParties = all,
+            overdueIds = od
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PartyListUiState())
 

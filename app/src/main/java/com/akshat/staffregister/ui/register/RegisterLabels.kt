@@ -8,7 +8,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.akshat.staffregister.core.Dates
 import com.akshat.staffregister.core.formatInr
+import com.akshat.staffregister.domain.BillState
+import com.akshat.staffregister.domain.BillStatus
+import com.akshat.staffregister.domain.CreditStatus
+import com.akshat.staffregister.domain.PaymentPreview
 import com.akshat.staffregister.domain.PartyBalanceMeaning
 import com.akshat.staffregister.domain.model.PartyType
 import com.akshat.staffregister.domain.model.RegisterBook
@@ -88,6 +93,58 @@ fun dailyTag(settledToday: Boolean, book: RegisterBook?): String = when {
     settledToday -> "Settled"
     book == RegisterBook.LOCAL -> "Local"
     else -> "Register"
+}
+
+/**
+ * The clearing line under a bill in the account (scope 7.2): "Open", "Partly paid · ₹25,500 still
+ * due", "Cleared", or on the last bill a payment cleared, "✓ Cleared by payment of 10 Dec".
+ * [clearedByType] is the kind of entry that cleared it; [overdueDays] is set for an overdue Local bill.
+ */
+fun billClearingText(s: BillStatus, clearedByType: RegisterEntryType? = null, overdueDays: Long? = null): String {
+    val overdue = overdueDays?.let { " · overdue, $it days" } ?: ""
+    return when (s.state) {
+        BillState.OPEN -> "Open$overdue"
+        BillState.PARTLY_PAID -> "Partly paid · ${formatInr(s.duePaise)} still due$overdue"
+        BillState.CLEARED -> if (s.marked && s.clearedByDate != null) {
+            val by = when (clearedByType) {
+                RegisterEntryType.SET_OFF -> "set-off"
+                RegisterEntryType.OPENING_BALANCE -> "the opening advance"
+                RegisterEntryType.DISCOUNT -> "discount"
+                else -> "payment"
+            }
+            if (clearedByType == RegisterEntryType.OPENING_BALANCE) "✓ Cleared by $by" else "✓ Cleared by $by of ${Dates.dayMonth(s.clearedByDate)}"
+        } else {
+            "Cleared"
+        }
+    }
+}
+
+/** The clearing line under a payment (or set-off): "✓ Cleared up to 3 Dec", "Towards the 1 Dec bill", or an advance. */
+fun creditClearingText(c: CreditStatus): String? {
+    val advance = if (c.unusedPaise > 0) "${formatInr(c.unusedPaise)} left as advance" else null
+    val main = when {
+        c.clearedUpTo != null -> "✓ Cleared up to ${Dates.dayMonth(c.clearedUpTo)}"
+        c.partlyTowards != null -> "Towards the ${Dates.dayMonth(c.partlyTowards)} bill"
+        else -> null
+    }
+    return listOfNotNull(main, advance).joinToString(" · ").ifEmpty { null }
+}
+
+/**
+ * What a payment being typed will do, before it is saved: "Clears the 1 Dec and 2 Dec bills.
+ * ₹500 still due on the 3 Dec bill." Null when there are no bills to clear and nothing left over.
+ */
+fun paymentPreviewText(p: PaymentPreview): String? {
+    val parts = mutableListOf<String>()
+    val dates = p.clearsDates.map { Dates.dayMonth(it) }
+    when {
+        dates.size == 1 -> parts += "Clears the ${dates[0]} bill."
+        dates.size in 2..3 -> parts += "Clears the ${dates.dropLast(1).joinToString(", ")} and ${dates.last()} bills."
+        dates.size > 3 -> parts += "Clears ${dates.size} bills, ${dates.first()} to ${dates.last()}."
+    }
+    if (p.partlyDate != null) parts += "${formatInr(p.partlyLeftPaise)} still due on the ${Dates.dayMonth(p.partlyDate)} bill."
+    if (p.advancePaise > 0) parts += "${formatInr(p.advancePaise)} left as advance."
+    return parts.joinToString(" ").ifEmpty { null }
 }
 
 /** "no entries", "their 1 entry", "all 3 of their entries" */
