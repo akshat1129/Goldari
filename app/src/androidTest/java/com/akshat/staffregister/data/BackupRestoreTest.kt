@@ -1,0 +1,107 @@
+package com.akshat.staffregister.data
+
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.akshat.staffregister.data.backup.BackupRepository
+import com.akshat.staffregister.data.backup.BackupSettings
+import com.akshat.staffregister.data.backup.BackupSnapshot
+import com.akshat.staffregister.data.local.AuditLogEntity
+import com.akshat.staffregister.data.local.EmployeeEntity
+import com.akshat.staffregister.data.local.PartyEntity
+import com.akshat.staffregister.data.local.RegisterEntryEntity
+import com.akshat.staffregister.data.local.StaffDatabase
+import com.akshat.staffregister.domain.model.PartyType
+import com.akshat.staffregister.domain.model.RegisterBook
+import com.akshat.staffregister.domain.model.RegisterEntryType
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/** Restoring a backup on a real Room database: version 1 files must leave the register alone. */
+@RunWith(AndroidJUnit4::class)
+class BackupRestoreTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private lateinit var db: StaffDatabase
+    private lateinit var repo: BackupRepository
+    private lateinit var safetyDir: File
+
+    @Before fun setUp() {
+        db = Room.inMemoryDatabaseBuilder(context, StaffDatabase::class.java).build()
+        safetyDir = File(context.cacheDir, "restore-test").apply { deleteRecursively(); mkdirs() }
+        repo = BackupRepository(db, BackupSettings(context), safetyDir)
+    }
+
+    @After fun tearDown() {
+        db.close()
+        safetyDir.deleteRecursively()
+    }
+
+    private val party = PartyEntity("p1", "Sharma Stores", PartyType.CUSTOMER, RegisterBook.MAIN, createdAt = 1, updatedAt = 1)
+    private val entry = RegisterEntryEntity(
+        "re1", partyId = "p1", entryDate = "2026-12-01", type = RegisterEntryType.CREDIT_SALE,
+        signedAmountPaise = 2_700_000, createdAt = 2, updatedAt = 2
+    )
+
+    /** The phone today: one employee plus some register data and a register audit row. */
+    private fun seedPhone() = runBlocking {
+        db.employeeDao().insert(EmployeeEntity("old", "Old Employee", createdAt = 1, updatedAt = 1))
+        db.registerDao().insertParty(party)
+        db.registerDao().insertEntry(entry)
+        db.auditDao().insert(AuditLogEntity(entityType = "party", entityId = "p1", action = "ADDED", changedAt = 1))
+        db.auditDao().insert(AuditLogEntity(entityType = "attendance", entityId = "x", action = "SET_FIRST", changedAt = 2))
+    }
+
+    private fun attendanceSnapshot(version: Int) = BackupSnapshot(
+        createdAt = 100,
+        employees = listOf(EmployeeEntity("e1", "Ravi", createdAt = 1, updatedAt = 1)),
+        wageRates = emptyList(), attendance = emptyList(), ledger = emptyList(),
+        audit = listOf(AuditLogEntity(id = 1, entityType = "attendance", entityId = "a1", action = "SET_FIRST", changedAt = 3)),
+        formatVersion = version
+    )
+
+    @Test fun version1RestoreReplacesAttendanceButKeepsTheRegister() = runBlocking {
+        seedPhone()
+        val summary = repo.restore(attendanceSnapshot(version = 1))
+
+        val dao = db.backupDao()
+        assertTrue(summary.attendanceOnly)
+        assertEquals(listOf("e1"), dao.employees().map { it.id })
+        assertEquals(listOf(party), dao.parties())
+        assertEquals(listOf(entry), dao.registerEntries())
+
+        val audit = dao.audit()
+        assertTrue("register audit row kept", audit.any { it.entityType == "party" })
+        assertFalse("old attendance audit row replaced", audit.any { it.entityId == "x" })
+        assertTrue("backup's audit row restored", audit.any { it.entityId == "a1" })
+        assertTrue("restore recorded", audit.any { it.action == "RESTORED" })
+    }
+
+    @Test fun version2RestoreReplacesEverythingIncludingTheRegister() = runBlocking {
+        seedPhone()
+        val newParty = party.copy(id = "p2", name = "Gupta Oils", type = PartyType.SUPPLIER, book = RegisterBook.LOCAL)
+        val snapshot = attendanceSnapshot(version = 2).copy(parties = listOf(newParty), registerEntries = emptyList())
+        val summary = repo.restore(snapshot)
+
+        val dao = db.backupDao()
+        assertFalse(summary.attendanceOnly)
+        assertEquals(1, summary.parties)
+        assertEquals(listOf(newParty), dao.parties())
+        assertTrue(dao.registerEntries().isEmpty())
+        assertFalse(dao.audit().any { it.entityType == "party" })
+    }
+
+    @Test fun snapshotOfThePhoneIncludesTheRegister() = runBlocking {
+        seedPhone()
+        val snapshot = repo.createSnapshot()
+        assertEquals(listOf(party), snapshot.parties)
+        assertEquals(listOf(entry), snapshot.registerEntries)
+        assertEquals(2, snapshot.formatVersion)
+    }
+}

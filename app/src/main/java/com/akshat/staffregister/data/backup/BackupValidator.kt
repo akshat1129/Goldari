@@ -2,6 +2,7 @@ package com.akshat.staffregister.data.backup
 
 import com.akshat.staffregister.domain.WageCalculator
 import com.akshat.staffregister.domain.model.LedgerType
+import com.akshat.staffregister.domain.model.RegisterEntryType
 
 /** Checks a decoded backup before anything on the phone is touched. Pure logic, fully testable. */
 object BackupValidator {
@@ -41,7 +42,41 @@ object BackupValidator {
         if (s.ledger.any { (it.type == LedgerType.WAGE_PAYMENT || it.type == LedgerType.ADVANCE) && it.signedAmountPaise >= 0 }) {
             errors += "a payment or advance has a non-negative amount"
         }
+        errors += registerErrors(s)
         return errors
+    }
+
+    /** Checks for the register tables (backup format 2). A version 1 file has none, so passes. */
+    private fun registerErrors(s: BackupSnapshot): List<String> {
+        val errors = mutableListOf<String>()
+        val partyIds = s.parties.map { it.id }.toSet()
+        if (partyIds.size != s.parties.size) errors += "duplicate party ids"
+        if (s.parties.any { it.name.isBlank() }) errors += "a party has no name"
+
+        val entries = s.registerEntries
+        if (entries.map { it.id }.toSet().size != entries.size) errors += "duplicate register entry ids"
+        if (entries.any { it.partyId != null && it.partyId !in partyIds }) errors += "a register entry points to a missing party"
+        if (entries.any { (it.partyId == null) == it.oneOffName.isNullOrBlank() }) {
+            errors += "a register entry needs either a party or a one-off name"
+        }
+        if (entries.any { it.partyId == null && !it.settledToday }) {
+            errors += "an unsettled register entry has no party"
+        }
+        if (entries.any { it.settledToday && !it.type.canBeSettledToday }) {
+            errors += "a register entry of this type cannot be settled today"
+        }
+        if (entries.any { !DATE.matches(it.entryDate) }) errors += "a register entry has an invalid date"
+        if (entries.any { !signMatches(it.type, it.signedAmountPaise) }) {
+            errors += "a register entry amount does not match its type"
+        }
+        return errors
+    }
+
+    /** Amounts are never zero; fixed-sign types must have that sign, an opening balance may be either. */
+    private fun signMatches(type: RegisterEntryType, amount: Long): Boolean = when {
+        amount == 0L -> false
+        type.sign == 0 -> true
+        else -> (amount > 0) == (type.sign > 0)
     }
 
     /**

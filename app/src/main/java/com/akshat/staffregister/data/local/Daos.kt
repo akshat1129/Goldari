@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import androidx.room.Upsert
+import com.akshat.staffregister.domain.model.RegisterBook
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -122,4 +123,29 @@ interface LedgerDao {
 @Dao
 interface AuditDao {
     @Insert suspend fun insert(entry: AuditLogEntity)
+}
+
+/** Parties and register entries. Phase R0 sets out the basics; R1 to R3 add the screens' queries. */
+@Dao
+interface RegisterDao {
+    @Insert suspend fun insertParty(party: PartyEntity)
+    @Update suspend fun updateParty(party: PartyEntity)
+
+    @Query("SELECT * FROM parties WHERE id = :id")
+    suspend fun getParty(id: String): PartyEntity?
+
+    @Query("SELECT * FROM parties WHERE book = :book AND isArchived = 0 ORDER BY name COLLATE NOCASE ASC")
+    fun observeParties(book: RegisterBook): Flow<List<PartyEntity>>
+
+    @Insert suspend fun insertEntry(entry: RegisterEntryEntity)
+    @Update suspend fun updateEntry(entry: RegisterEntryEntity)
+
+    @Query("DELETE FROM register_entries WHERE id = :id")
+    suspend fun deleteEntry(id: String)
+
+    @Query("SELECT * FROM register_entries WHERE entryDate = :date ORDER BY createdAt ASC")
+    fun observeEntriesOn(date: String): Flow<List<RegisterEntryEntity>>
+
+    @Query("SELECT * FROM register_entries WHERE partyId = :partyId ORDER BY entryDate ASC, createdAt ASC")
+    fun observeEntriesFor(partyId: String): Flow<List<RegisterEntryEntity>>
 }

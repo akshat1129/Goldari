@@ -4,16 +4,27 @@ import com.akshat.staffregister.data.local.AttendanceEntity
 import com.akshat.staffregister.data.local.AuditLogEntity
 import com.akshat.staffregister.data.local.EmployeeEntity
 import com.akshat.staffregister.data.local.LedgerTransactionEntity
+import com.akshat.staffregister.data.local.PartyEntity
+import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.local.WageRateEntity
 import com.akshat.staffregister.domain.model.AttendanceStatus
 import com.akshat.staffregister.domain.model.LedgerType
+import com.akshat.staffregister.domain.model.PartyType
+import com.akshat.staffregister.domain.model.RegisterBook
+import com.akshat.staffregister.domain.model.RegisterEntryType
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-/** Reads and writes the backup file: plain JSON with a format version and record counts. */
+/**
+ * Reads and writes the backup file: plain JSON with a format version and record counts.
+ *
+ * Version history:
+ *  1 - attendance lateral only (employees, wage rates, attendance, staff ledger, audit log).
+ *  2 - adds the register lateral (parties, register entries). Version 1 files still restore.
+ */
 object BackupCodec {
-    const val FORMAT_VERSION = 1
+    const val FORMAT_VERSION = 2
     const val APP_ID = "staff-register"
 
     fun encode(s: BackupSnapshot): String {
@@ -29,12 +40,16 @@ object BackupCodec {
                 .put("attendance", s.attendance.size)
                 .put("ledger", s.ledger.size)
                 .put("audit", s.audit.size)
+                .put("parties", s.parties.size)
+                .put("registerEntries", s.registerEntries.size)
         )
         root.put("employees", JSONArray().also { a -> s.employees.forEach { a.put(employeeJson(it)) } })
         root.put("wageRates", JSONArray().also { a -> s.wageRates.forEach { a.put(wageRateJson(it)) } })
         root.put("attendance", JSONArray().also { a -> s.attendance.forEach { a.put(attendanceJson(it)) } })
         root.put("ledger", JSONArray().also { a -> s.ledger.forEach { a.put(ledgerJson(it)) } })
         root.put("audit", JSONArray().also { a -> s.audit.forEach { a.put(auditJson(it)) } })
+        root.put("parties", JSONArray().also { a -> s.parties.forEach { a.put(partyJson(it)) } })
+        root.put("registerEntries", JSONArray().also { a -> s.registerEntries.forEach { a.put(registerEntryJson(it)) } })
         return root.toString(2)
     }
 
@@ -49,7 +64,9 @@ object BackupCodec {
             if (root.optString("app") != APP_ID) {
                 throw BackupFormatException("This file is not a Staff Register backup.")
             }
-            if (root.getInt("formatVersion") > FORMAT_VERSION) {
+            val version = root.getInt("formatVersion")
+            if (version < 1) throw BackupFormatException("The backup file is damaged or incomplete.")
+            if (version > FORMAT_VERSION) {
                 throw BackupFormatException("This backup was made by a newer version of the app. Please update the app first.")
             }
             val employees = root.getJSONArray("employees").objects().map(::employee)
@@ -57,16 +74,25 @@ object BackupCodec {
             val attendance = root.getJSONArray("attendance").objects().map(::attendance)
             val ledger = root.getJSONArray("ledger").objects().map(::ledger)
             val audit = root.getJSONArray("audit").objects().map(::audit)
+            // Version 1 files have no register data; it is left out, not treated as empty-and-replace.
+            val parties = if (version >= 2) root.getJSONArray("parties").objects().map(::party) else emptyList()
+            val registerEntries =
+                if (version >= 2) root.getJSONArray("registerEntries").objects().map(::registerEntry) else emptyList()
 
             val counts = root.getJSONObject("counts")
             val countsMatch = counts.getInt("employees") == employees.size &&
                 counts.getInt("wageRates") == wageRates.size &&
                 counts.getInt("attendance") == attendance.size &&
                 counts.getInt("ledger") == ledger.size &&
-                counts.getInt("audit") == audit.size
+                counts.getInt("audit") == audit.size &&
+                (version < 2 || (counts.getInt("parties") == parties.size &&
+                    counts.getInt("registerEntries") == registerEntries.size))
             if (!countsMatch) throw BackupFormatException("The backup file is damaged or incomplete.")
 
-            return BackupSnapshot(root.getLong("createdAt"), employees, wageRates, attendance, ledger, audit)
+            return BackupSnapshot(
+                root.getLong("createdAt"), employees, wageRates, attendance, ledger, audit,
+                parties = parties, registerEntries = registerEntries, formatVersion = version
+            )
         } catch (e: JSONException) {
             throw BackupFormatException("The backup file is damaged or incomplete.")
         } catch (e: IllegalArgumentException) {
@@ -100,6 +126,17 @@ object BackupCodec {
         .put("action", a.action).putOpt("beforeValue", a.beforeValue).putOpt("afterValue", a.afterValue)
         .put("changedAt", a.changedAt)
 
+    private fun partyJson(p: PartyEntity) = JSONObject()
+        .put("id", p.id).put("name", p.name).put("type", p.type.name).put("book", p.book.name)
+        .putOpt("phone", p.phone).putOpt("note", p.note).put("isArchived", p.isArchived)
+        .put("createdAt", p.createdAt).put("updatedAt", p.updatedAt)
+
+    private fun registerEntryJson(e: RegisterEntryEntity) = JSONObject()
+        .put("id", e.id).putOpt("partyId", e.partyId).putOpt("oneOffName", e.oneOffName)
+        .put("entryDate", e.entryDate).put("type", e.type.name).put("signedAmountPaise", e.signedAmountPaise)
+        .put("settledToday", e.settledToday).putOpt("note", e.note)
+        .put("createdAt", e.createdAt).put("updatedAt", e.updatedAt)
+
     // ---- decoding helpers ----
     private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
     private fun JSONObject.stringOrNull(key: String): String? = if (isNull(key)) null else getString(key)
@@ -129,6 +166,20 @@ object BackupCodec {
         signedAmountPaise = o.getLong("signedAmountPaise"), note = o.stringOrNull("note"),
         attendanceRecordId = o.stringOrNull("attendanceRecordId"),
         createdAt = o.getLong("createdAt"), updatedAt = o.getLong("updatedAt")
+    )
+
+    private fun party(o: JSONObject) = PartyEntity(
+        id = o.getString("id"), name = o.getString("name"),
+        type = PartyType.valueOf(o.getString("type")), book = RegisterBook.valueOf(o.getString("book")),
+        phone = o.stringOrNull("phone"), note = o.stringOrNull("note"), isArchived = o.getBoolean("isArchived"),
+        createdAt = o.getLong("createdAt"), updatedAt = o.getLong("updatedAt")
+    )
+
+    private fun registerEntry(o: JSONObject) = RegisterEntryEntity(
+        id = o.getString("id"), partyId = o.stringOrNull("partyId"), oneOffName = o.stringOrNull("oneOffName"),
+        entryDate = o.getString("entryDate"), type = RegisterEntryType.valueOf(o.getString("type")),
+        signedAmountPaise = o.getLong("signedAmountPaise"), settledToday = o.getBoolean("settledToday"),
+        note = o.stringOrNull("note"), createdAt = o.getLong("createdAt"), updatedAt = o.getLong("updatedAt")
     )
 
     private fun audit(o: JSONObject) = AuditLogEntity(

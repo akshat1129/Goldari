@@ -16,8 +16,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -33,21 +31,17 @@ import com.akshat.staffregister.ui.common.rememberContainer
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LedgerScreen(onOpenAccount: (String) -> Unit, bottomBar: @Composable () -> Unit) {
+fun LedgerScreen(
+    onOpenAccount: (String) -> Unit,
+    topBar: @Composable () -> Unit,
+    bottomBar: @Composable () -> Unit
+) {
     val container = rememberContainer()
     val vm: LedgerViewModel = viewModel(factory = SimpleFactory { LedgerViewModel(container) })
     val state by vm.uiState.collectAsStateWithLifecycle()
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Ledger", style = MaterialTheme.typography.headlineSmall) },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        },
+        topBar = topBar,
         bottomBar = bottomBar
     ) { padding ->
         LazyColumn(
@@ -57,7 +51,7 @@ fun LedgerScreen(onOpenAccount: (String) -> Unit, bottomBar: @Composable () -> U
             if (!state.isLoading && state.active.isEmpty()) {
                 item {
                     Text(
-                        "No active employees. Add employees from the Attendance tab.",
+                        "No active employees. Add employees from the Today page.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp)
                     )

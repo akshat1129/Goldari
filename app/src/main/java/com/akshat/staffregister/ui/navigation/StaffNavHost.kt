@@ -13,7 +13,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -34,12 +35,15 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.akshat.staffregister.ui.attendance.AttendanceScreen
+import com.akshat.staffregister.ui.billing.BillingScreen
+import com.akshat.staffregister.ui.common.LateralTopBar
 import com.akshat.staffregister.ui.common.LocalTransitionOrigin
 import com.akshat.staffregister.ui.common.TransitionOriginHolder
 import com.akshat.staffregister.ui.common.horizontalSwipe
 import com.akshat.staffregister.ui.common.rememberContainer
 import com.akshat.staffregister.ui.ledger.AccountScreen
 import com.akshat.staffregister.ui.ledger.LedgerScreen
+import com.akshat.staffregister.ui.register.RegisterScreen
 import com.akshat.staffregister.ui.settings.InactiveEmployeesScreen
 import com.akshat.staffregister.ui.settings.NotificationPermissionPrompt
 import com.akshat.staffregister.ui.settings.SettingsScreen
@@ -47,6 +51,8 @@ import com.akshat.staffregister.ui.settings.SettingsScreen
 object Routes {
     const val ATTENDANCE = "attendance"
     const val LEDGER = "ledger"
+    const val REGISTER = "register"
+    const val BILLING = "billing"
     const val SETTINGS = "settings"
     const val INACTIVE = "inactive"
     const val ACCOUNT = "account/{employeeId}"
@@ -56,11 +62,16 @@ object Routes {
 private const val TAB_MS = 300
 private val GrowEasing = FastOutSlowInEasing
 
-private fun isTab(route: String?) = route == Routes.ATTENDANCE || route == Routes.LEDGER
-private fun tabIndex(route: String?) = if (route == Routes.LEDGER) 1 else 0
+// Top-level pages in left-to-right order. Today and Staff ledger are the two pages of the Attendance
+// lateral; Register and Billing follow it in the bottom bar.
+private val TabOrder = listOf(Routes.ATTENDANCE, Routes.LEDGER, Routes.REGISTER, Routes.BILLING)
+private fun isTab(route: String?) = route in TabOrder
+private fun tabIndex(route: String?) = TabOrder.indexOf(route).coerceAtLeast(0)
+
+private val AttendanceTabs = listOf("Today", "Staff ledger")
 
 // ----- screen transitions -----
-// Attendance <-> Ledger slide sideways in the direction of travel. Every other screen (employee
+// Top-level pages slide sideways in the direction of travel. Every other screen (employee
 // account, Settings, Inactive list) grows out of the button that opened it and shrinks back into it.
 
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.enterFor(origin: TransformOrigin): EnterTransition {
@@ -97,7 +108,10 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.popEnterFor(): Ent
     val from = initialState.destination.route
     val to = targetState.destination.route
     return if (isTab(from) && isTab(to)) {
-        slideIntoContainer(SlideDirection.Right, tween(TAB_MS, easing = GrowEasing))
+        slideIntoContainer(
+            if (tabIndex(to) > tabIndex(from)) SlideDirection.Left else SlideDirection.Right,
+            tween(TAB_MS, easing = GrowEasing)
+        )
     } else {
         EnterTransition.None
     }
@@ -107,7 +121,10 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.popExitFor(origin:
     val from = initialState.destination.route
     val to = targetState.destination.route
     return if (isTab(from) && isTab(to)) {
-        slideOutOfContainer(SlideDirection.Right, tween(TAB_MS, easing = GrowEasing))
+        slideOutOfContainer(
+            if (tabIndex(to) > tabIndex(from)) SlideDirection.Left else SlideDirection.Right,
+            tween(TAB_MS, easing = GrowEasing)
+        )
     } else {
         scaleOut(targetScale = 0.25f, transformOrigin = origin, animationSpec = tween(260, easing = GrowEasing)) +
             fadeOut(tween(200))
@@ -143,18 +160,35 @@ fun StaffNavHost(showPermissionPrompt: Boolean = true) {
     val bottomBar: @Composable () -> Unit = {
         NavigationBar {
             NavigationBarItem(
-                selected = current == Routes.ATTENDANCE,
-                onClick = { nav.navigateTopLevel(Routes.ATTENDANCE) },
+                selected = current == Routes.ATTENDANCE || current == Routes.LEDGER,
+                onClick = { if (current != Routes.ATTENDANCE && current != Routes.LEDGER) nav.navigateTopLevel(Routes.ATTENDANCE) },
                 icon = { Icon(Icons.Default.EventAvailable, contentDescription = null) },
                 label = { Text("Attendance") }
             )
             NavigationBarItem(
-                selected = current == Routes.LEDGER,
-                onClick = { nav.navigateTopLevel(Routes.LEDGER) },
-                icon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = null) },
-                label = { Text("Ledger") }
+                selected = current == Routes.REGISTER,
+                onClick = { nav.navigateTopLevel(Routes.REGISTER) },
+                icon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null) },
+                label = { Text("Register") }
+            )
+            NavigationBarItem(
+                selected = current == Routes.BILLING,
+                onClick = { nav.navigateTopLevel(Routes.BILLING) },
+                icon = { Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null) },
+                label = { Text("Billing") }
             )
         }
+    }
+
+    val openSettings: () -> Unit = { nav.navigate(Routes.SETTINGS) }
+    val attendanceTopBar: @Composable (Int) -> Unit = { selected ->
+        LateralTopBar(
+            title = "Attendance",
+            onOpenSettings = openSettings,
+            tabs = AttendanceTabs,
+            selectedTab = selected,
+            onSelectTab = { nav.navigateTopLevel(if (it == 0) Routes.ATTENDANCE else Routes.LEDGER) }
+        )
     }
 
     CompositionLocalProvider(LocalTransitionOrigin provides origins) {
@@ -167,23 +201,30 @@ fun StaffNavHost(showPermissionPrompt: Boolean = true) {
             popExitTransition = { popExitFor(origins.origin) }
         ) {
             composable(Routes.ATTENDANCE) {
-                // A swipe to the left moves to the Ledger tab.
+                // A swipe to the left moves to the Staff ledger page.
                 Box(Modifier.fillMaxSize().horizontalSwipe(onSwipeLeft = { nav.navigateTopLevel(Routes.LEDGER) })) {
                     AttendanceScreen(
                         onOpenAccount = { nav.navigate(Routes.account(it)) },
-                        onOpenSettings = { nav.navigate(Routes.SETTINGS) },
+                        topBar = { attendanceTopBar(0) },
                         bottomBar = bottomBar
                     )
                 }
             }
             composable(Routes.LEDGER) {
-                // A swipe to the right moves back to the Attendance tab.
+                // A swipe to the right moves back to the Today page.
                 Box(Modifier.fillMaxSize().horizontalSwipe(onSwipeRight = { nav.navigateTopLevel(Routes.ATTENDANCE) })) {
                     LedgerScreen(
                         onOpenAccount = { nav.navigate(Routes.account(it)) },
+                        topBar = { attendanceTopBar(1) },
                         bottomBar = bottomBar
                     )
                 }
+            }
+            composable(Routes.REGISTER) {
+                RegisterScreen(onOpenSettings = openSettings, bottomBar = bottomBar)
+            }
+            composable(Routes.BILLING) {
+                BillingScreen(onOpenSettings = openSettings, bottomBar = bottomBar)
             }
             composable(
                 route = Routes.ACCOUNT,

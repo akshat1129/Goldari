@@ -32,7 +32,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,8 +43,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -93,7 +90,7 @@ import androidx.compose.runtime.key
 @Composable
 fun AttendanceScreen(
     onOpenAccount: (String) -> Unit,
-    onOpenSettings: () -> Unit,
+    topBar: @Composable () -> Unit,
     bottomBar: @Composable () -> Unit
 ) {
     val container = rememberContainer()
@@ -113,26 +110,9 @@ fun AttendanceScreen(
 
     var showAdd by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
-    val gearTracker = rememberOriginTracker()
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Attendance", style = MaterialTheme.typography.headlineSmall) },
-                actions = {
-                    IconButton(
-                        onClick = { gearTracker.mark(); onOpenSettings() },
-                        modifier = gearTracker.modifier
-                    ) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        },
+        topBar = topBar,
         bottomBar = bottomBar
     ) { padding ->
         LazyColumn(

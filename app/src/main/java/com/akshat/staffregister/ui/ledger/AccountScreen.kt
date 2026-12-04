@@ -549,7 +549,7 @@ fun AccountScreen(employeeId: String, onOpenDate: (String) -> Unit, onBack: () -
                     if (warning != null) {
                         Text(warning, color = cs.error, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(8.dp))
-                        Text("They will disappear from the Ledger tab. You will find them, and this balance, under Settings → Inactive employees.")
+                        Text("They will disappear from the Staff ledger. You will find them, and this balance, under Settings → Inactive employees.")
                     } else {
                         Text("They will no longer appear in the attendance register or reminders. Their attendance and ledger history are kept, and you can reactivate them later from Settings → Inactive employees.")
                     }

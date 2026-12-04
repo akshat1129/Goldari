@@ -1,6 +1,7 @@
 package com.akshat.staffregister.data.local
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -11,10 +12,15 @@ import androidx.room.RoomDatabase
         WageRateEntity::class,
         AttendanceEntity::class,
         LedgerTransactionEntity::class,
-        AuditLogEntity::class
+        AuditLogEntity::class,
+        PartyEntity::class,
+        RegisterEntryEntity::class
     ],
-    version = 1,
-    exportSchema = true
+    version = 2,
+    exportSchema = true,
+    // Every upgrade only adds tables or columns, so the shop's existing records are kept.
+    // Never add a destructive fallback here.
+    autoMigrations = [AutoMigration(from = 1, to = 2)]
 )
 abstract class StaffDatabase : RoomDatabase() {
     abstract fun employeeDao(): EmployeeDao
@@ -23,6 +29,7 @@ abstract class StaffDatabase : RoomDatabase() {
     abstract fun ledgerDao(): LedgerDao
     abstract fun auditDao(): AuditDao
     abstract fun backupDao(): BackupDao
+    abstract fun registerDao(): RegisterDao
 
     companion object {
         fun build(context: Context): StaffDatabase =

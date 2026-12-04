@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.akshat.staffregister.data.backup.BackupFormatException
+import com.akshat.staffregister.data.backup.BackupMessages
 import com.akshat.staffregister.data.backup.BackupSnapshot
 import com.akshat.staffregister.ui.common.rememberContainer
 import kotlinx.coroutines.Dispatchers
@@ -100,7 +101,7 @@ fun BackupSection() {
         ListItem(
             modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) { picker.launch(arrayOf("*/*")) },
             headlineContent = { Text("Restore from backup file") },
-            supportingContent = { Text("Replaces all data on this phone with a saved backup") }
+            supportingContent = { Text("Replaces the data on this phone with a saved backup") }
         )
         if (safetyCopyAt > 0L) {
             ListItem(
@@ -135,18 +136,11 @@ fun BackupSection() {
     }
 
     pending?.let { snapshot ->
-        val manualEntries = snapshot.ledger.count { it.attendanceRecordId == null }
         AlertDialog(
             onDismissRequest = { pending = null },
             title = { Text("Restore this backup?") },
             text = {
-                Text(
-                    "Backup from ${formatDateTime(snapshot.createdAt)}:\n" +
-                        "• ${snapshot.employees.size} employees\n" +
-                        "• ${snapshot.attendance.size} attendance days\n" +
-                        "• $manualEntries payments and advances\n\n" +
-                        "Restoring replaces ALL data currently on this phone. If you are unsure, tap Cancel and use \"Back up now\" first."
-                )
+                Text("Backup from ${formatDateTime(snapshot.createdAt)}:\n" + BackupMessages.confirmBody(snapshot))
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -154,12 +148,7 @@ fun BackupSection() {
                     scope.launch {
                         busy = true
                         message = try {
-                            val summary = repo.restore(snapshot)
-                            "Restored ${summary.employees} employees, ${summary.attendanceDays} attendance days and " +
-                                "${summary.entries} payments." +
-                                if (summary.wageLinkWarnings > 0)
-                                    "\n\nNote: ${summary.wageLinkWarnings} days have a wage entry that doesn't match their attendance. Open those days in the register to review."
-                                else ""
+                            BackupMessages.resultText(repo.restore(snapshot))
                         } catch (e: Exception) {
                             "Restore failed. Your existing data was not changed."
                         }

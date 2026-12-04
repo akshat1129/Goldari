@@ -6,6 +6,9 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.akshat.staffregister.domain.model.AttendanceStatus
 import com.akshat.staffregister.domain.model.LedgerType
+import com.akshat.staffregister.domain.model.PartyType
+import com.akshat.staffregister.domain.model.RegisterBook
+import com.akshat.staffregister.domain.model.RegisterEntryType
 
 @Entity(tableName = "employees")
 data class EmployeeEntity(
@@ -98,4 +101,49 @@ data class AuditLogEntity(
     val beforeValue: String? = null,
     val afterValue: String? = null,
     val changedAt: Long
+)
+
+// ----- Register lateral (database version 2) -----
+
+/** A customer or supplier, kept in the main register or the local register. */
+@Entity(tableName = "parties", indices = [Index(value = ["book"])])
+data class PartyEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val type: PartyType,
+    val book: RegisterBook,
+    val phone: String? = null,
+    val note: String? = null,
+    val isArchived: Boolean = false,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+
+/**
+ * One line of the daily page. Exactly one of [partyId] or [oneOffName] is set; a one-off name is
+ * only allowed when the entry is [settledToday]. Settled-today entries do not change any balance.
+ */
+@Entity(
+    tableName = "register_entries",
+    foreignKeys = [ForeignKey(
+        entity = PartyEntity::class,
+        parentColumns = ["id"], childColumns = ["partyId"],
+        onDelete = ForeignKey.CASCADE
+    )],
+    indices = [
+        Index(value = ["partyId", "entryDate"]),
+        Index(value = ["entryDate"])
+    ]
+)
+data class RegisterEntryEntity(
+    @PrimaryKey val id: String,
+    val partyId: String? = null,
+    val oneOffName: String? = null,
+    val entryDate: String,              // YYYY-MM-DD
+    val type: RegisterEntryType,
+    val signedAmountPaise: Long,        // sign follows the type; see RegisterEntryType
+    val settledToday: Boolean = false,
+    val note: String? = null,
+    val createdAt: Long,
+    val updatedAt: Long
 )
