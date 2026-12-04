@@ -118,7 +118,7 @@ class RegisterRepositoryTest {
         repo.revertEntry(before)
         assertEquals(r(1_000), balanceOf(id))
 
-        val deleted = repo.deleteEntry(entryId)!!
+        val deleted = repo.deleteEntry(entryId).single()
         assertEquals(0L, balanceOf(id))
         repo.restoreEntry(deleted)
         assertEquals(r(1_000), balanceOf(id))

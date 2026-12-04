@@ -16,11 +16,11 @@ import androidx.room.RoomDatabase
         PartyEntity::class,
         RegisterEntryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
     // Every upgrade only adds tables or columns, so the shop's existing records are kept.
     // Never add a destructive fallback here.
-    autoMigrations = [AutoMigration(from = 1, to = 2)]
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)]
 )
 abstract class StaffDatabase : RoomDatabase() {
     abstract fun employeeDao(): EmployeeDao

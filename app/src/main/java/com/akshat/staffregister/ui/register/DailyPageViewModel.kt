@@ -1,0 +1,106 @@
+package com.akshat.staffregister.ui.register
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.akshat.staffregister.AppContainer
+import com.akshat.staffregister.core.Dates
+import com.akshat.staffregister.data.local.RegisterEntryEntity
+import com.akshat.staffregister.data.repository.DailyEntry
+import com.akshat.staffregister.data.repository.EntryDraft
+import com.akshat.staffregister.data.repository.PartyDraft
+import com.akshat.staffregister.domain.DailyPageLogic
+import com.akshat.staffregister.domain.DailyTotals
+import com.akshat.staffregister.domain.PartySummary
+import com.akshat.staffregister.domain.RegisterLine
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class DailyPageUiState(
+    val isLoading: Boolean = true,
+    val date: String = Dates.today(),
+    val isToday: Boolean = true,
+    /** The day's entries in the order they were written (paper order). */
+    val rows: List<DailyEntry> = emptyList(),
+    val totals: DailyTotals = DailyTotals(0, 0),
+    /** Every party with its balance, for the entry form's search and preview. */
+    val parties: List<PartySummary> = emptyList(),
+    val recentIds: List<String> = emptyList()
+)
+
+/** The daily page: one date at a time, its entries and its Money in / Money out. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class DailyPageViewModel(container: AppContainer) : ViewModel() {
+    private val repo = container.registerRepository
+    private val settings = container.registerSettings
+    private val date = MutableStateFlow(Dates.today())
+
+    private val day = date.flatMapLatest { d -> repo.observeDay(d).map { d to it } }
+
+    val uiState: StateFlow<DailyPageUiState> = combine(day, repo.observeParties(), repo.observeRecentPartyIds()) { (d, rows), parties, recent ->
+        DailyPageUiState(
+            isLoading = false,
+            date = d,
+            isToday = d >= Dates.today(),
+            rows = rows,
+            totals = DailyPageLogic.totals(rows.map { RegisterLine(it.entry.entryDate, it.entry.type, it.entry.signedAmountPaise, it.entry.settledToday) }),
+            parties = parties,
+            recentIds = recent
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DailyPageUiState())
+
+    var lastChoiceMoney: Boolean
+        get() = settings.lastChoiceMoney
+        set(value) {
+            settings.lastChoiceMoney = value
+        }
+
+    fun shiftDay(days: Long) {
+        val next = Dates.shift(date.value, days)
+        if (next <= Dates.today()) date.value = next
+    }
+
+    fun setDate(value: String) {
+        if (value <= Dates.today()) date.value = value
+    }
+
+    fun add(draft: EntryDraft, onSaved: (String?) -> Unit = {}) {
+        viewModelScope.launch { onSaved(repo.addEntry(draft)) }
+    }
+
+    fun update(id: String, draft: EntryDraft, onSaved: (RegisterEntryEntity?) -> Unit = {}) {
+        viewModelScope.launch { onSaved(repo.updateEntry(id, draft)) }
+    }
+
+    fun revert(previous: RegisterEntryEntity) {
+        viewModelScope.launch { repo.revertEntry(previous) }
+    }
+
+    fun delete(id: String, onDeleted: (List<RegisterEntryEntity>) -> Unit = {}) {
+        viewModelScope.launch { onDeleted(repo.deleteEntry(id)) }
+    }
+
+    fun restore(entries: List<RegisterEntryEntity>) {
+        viewModelScope.launch { repo.restoreEntries(entries) }
+    }
+
+    fun addParty(draft: PartyDraft, opening: OpeningBalance?, linkTo: String?, onAdded: (String?) -> Unit) {
+        viewModelScope.launch {
+            onAdded(
+                repo.addParty(
+                    draft,
+                    openingPaise = opening?.amountPaise,
+                    openingOutstanding = opening?.outstanding ?: true,
+                    openingDate = opening?.date ?: Dates.today(),
+                    linkTo = linkTo
+                )
+            )
+        }
+    }
+}

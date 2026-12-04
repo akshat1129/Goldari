@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.akshat.staffregister.AppContainer
 import com.akshat.staffregister.data.local.PartyEntity
 import com.akshat.staffregister.data.local.RegisterEntryEntity
+import com.akshat.staffregister.data.repository.EntryDraft
 import com.akshat.staffregister.data.repository.PartyDeletePreview
 import com.akshat.staffregister.data.repository.PartyDraft
 import com.akshat.staffregister.domain.PartySummary
@@ -30,12 +31,19 @@ data class PartyAccountUiState(
     /** Newest first, as in the staff ledger. */
     val rows: List<PartyEntryRow> = emptyList(),
     val canChangeType: Boolean = true,
-    val allParties: List<PartySummary> = emptyList()
-)
+    val allParties: List<PartySummary> = emptyList(),
+    /** This party as a summary (with its balance and link). */
+    val summary: PartySummary? = null,
+    /** The same person's other side, when linked (owner decision 20). */
+    val linked: PartySummary? = null
+) {
+    val sides: LinkedSides? get() = if (summary != null && linked != null) LinkedSides.of(summary, linked) else null
+}
 
 class PartyAccountViewModel(container: AppContainer, private val partyId: String) : ViewModel() {
     private val repo = container.registerRepository
     private val backup = container.backupRepository
+    private val settings = container.registerSettings
 
     private val _deletePreview = MutableStateFlow<PartyDeletePreview?>(null)
     val deletePreview: StateFlow<PartyDeletePreview?> = _deletePreview.asStateFlow()
@@ -48,17 +56,34 @@ class PartyAccountViewModel(container: AppContainer, private val partyId: String
     ) { party, entries, all ->
         val lines = entries.map { RegisterLine(it.entryDate, it.type, it.signedAmountPaise, it.settledToday) }
         val running = RegisterBalances.runningBalances(lines)
+        val summary = all.firstOrNull { it.id == partyId }
         PartyAccountUiState(
             isLoading = false,
             party = party,
             balancePaise = RegisterBalances.balance(lines),
             rows = entries.mapIndexed { i, e -> PartyEntryRow(e, running[i]) }.asReversed(),
-            canChangeType = RegisterRules.canChangeType(entries.map { it.type }),
-            allParties = all
+            canChangeType = RegisterRules.canChangeType(entries.map { it.type }, linked = party?.linkedPartyId != null),
+            allParties = all,
+            summary = summary,
+            linked = party?.linkedPartyId?.let { id -> all.firstOrNull { it.id == id } }
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PartyAccountUiState())
 
     // ----- entries (each reports what an Undo needs) -----
+
+    fun addDraft(draft: EntryDraft, onSaved: (String?) -> Unit = {}) {
+        viewModelScope.launch { onSaved(repo.addEntry(draft)) }
+    }
+
+    fun updateDraft(id: String, draft: EntryDraft, onSaved: (RegisterEntryEntity?) -> Unit = {}) {
+        viewModelScope.launch { onSaved(repo.updateEntry(id, draft)) }
+    }
+
+    var lastChoiceMoney: Boolean
+        get() = settings.lastChoiceMoney
+        set(value) {
+            settings.lastChoiceMoney = value
+        }
 
     fun addEntry(input: EntryInput, onSaved: (String?) -> Unit = {}) {
         viewModelScope.launch {
@@ -76,12 +101,39 @@ class PartyAccountViewModel(container: AppContainer, private val partyId: String
         viewModelScope.launch { repo.revertEntry(previous) }
     }
 
-    fun deleteEntry(id: String, onDeleted: (RegisterEntryEntity?) -> Unit = {}) {
+    fun revertEntries(previous: List<RegisterEntryEntity>) {
+        viewModelScope.launch { repo.revertEntries(previous) }
+    }
+
+    // ----- linked party and set-off -----
+
+    fun setOff(amountPaise: Long, date: String, note: String?, onSaved: (Pair<String, String>?) -> Unit = {}) {
+        viewModelScope.launch { onSaved(repo.setOff(partyId, amountPaise, date, note)) }
+    }
+
+    fun updateSetOff(entryId: String, amountPaise: Long, date: String, note: String?, onSaved: (List<RegisterEntryEntity>) -> Unit = {}) {
+        viewModelScope.launch { onSaved(repo.updateSetOff(entryId, amountPaise, date, note)) }
+    }
+
+    fun link(otherId: String) {
+        viewModelScope.launch { repo.linkParties(partyId, otherId)?.let { _error.value = it } }
+    }
+
+    fun addLinkedParty() {
+        viewModelScope.launch { if (repo.addLinkedParty(partyId) == null) _error.value = "Could not add the other side." }
+    }
+
+    fun unlink() {
+        viewModelScope.launch { repo.unlinkParty(partyId) }
+    }
+
+    /** Deletes the entry (both halves of a set-off) and reports what was removed. */
+    fun deleteEntry(id: String, onDeleted: (List<RegisterEntryEntity>) -> Unit = {}) {
         viewModelScope.launch { onDeleted(repo.deleteEntry(id)) }
     }
 
-    fun restoreEntry(entry: RegisterEntryEntity) {
-        viewModelScope.launch { repo.restoreEntry(entry) }
+    fun restoreEntries(entries: List<RegisterEntryEntity>) {
+        viewModelScope.launch { repo.restoreEntries(entries) }
     }
 
     // ----- the party -----
@@ -120,6 +172,10 @@ class PartyAccountViewModel(container: AppContainer, private val partyId: String
                 _error.value = "Could not delete safely, so nothing was deleted."
             }
         }
+    }
+
+    fun reportError(message: String) {
+        _error.value = message
     }
 
     fun clearError() {

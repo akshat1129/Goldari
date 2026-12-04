@@ -103,7 +103,7 @@ data class AuditLogEntity(
     val changedAt: Long
 )
 
-// ----- Register lateral (database version 2) -----
+// ----- Register lateral (database version 2; links added in version 3) -----
 
 /** A customer or supplier, kept in the main register or the local register. */
 @Entity(tableName = "parties", indices = [Index(value = ["book"])])
@@ -116,7 +116,9 @@ data class PartyEntity(
     val note: String? = null,
     val isArchived: Boolean = false,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    /** The same person's party of the other type (database version 3, owner decision 20). */
+    val linkedPartyId: String? = null
 )
 
 /**
@@ -145,5 +147,7 @@ data class RegisterEntryEntity(
     val settledToday: Boolean = false,
     val note: String? = null,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    /** For a set-off: the matching entry on the linked party's side (database version 3). */
+    val pairedEntryId: String? = null
 )

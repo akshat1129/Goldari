@@ -9,6 +9,7 @@ import com.akshat.staffregister.data.repository.EmployeeRepository
 import com.akshat.staffregister.data.repository.LedgerRepository
 import com.akshat.staffregister.data.repository.RegisterRepository
 import com.akshat.staffregister.notifications.ReminderSettings
+import com.akshat.staffregister.ui.register.RegisterSettings
 import com.akshat.staffregister.ui.splash.GreetingSettings
 import com.akshat.staffregister.ui.theme.ThemeSettings
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +27,7 @@ class AppContainer(context: Context) {
     val backupRepository = BackupRepository(database, backupSettings, File(context.filesDir, "backups"))
     val themeSettings = ThemeSettings(context)
     val greetingSettings = GreetingSettings(context)
+    val registerSettings = RegisterSettings(context)
 
     /** Asks the Attendance register to show a date (from the employee calendar or a notification). */
     val attendanceDateRequest = MutableStateFlow<String?>(null)

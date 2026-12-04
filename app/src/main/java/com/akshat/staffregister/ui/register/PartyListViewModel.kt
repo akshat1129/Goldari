@@ -61,14 +61,15 @@ class PartyListViewModel(container: AppContainer, private val book: RegisterBook
     fun setFilter(value: PartyFilter) { filter.value = value }
     fun toggleSort() { sort.value = if (sort.value == PartySort.NAME) PartySort.BALANCE else PartySort.NAME }
 
-    fun addParty(draft: PartyDraft, opening: OpeningBalance?, onAdded: (String?) -> Unit = {}) {
+    fun addParty(draft: PartyDraft, opening: OpeningBalance?, linkTo: String? = null, onAdded: (String?) -> Unit = {}) {
         viewModelScope.launch {
             onAdded(
                 repo.addParty(
                     draft,
                     openingPaise = opening?.amountPaise,
                     openingOutstanding = opening?.outstanding ?: true,
-                    openingDate = opening?.date ?: Dates.today()
+                    openingDate = opening?.date ?: Dates.today(),
+                    linkTo = linkTo
                 )
             )
         }

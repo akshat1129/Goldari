@@ -176,9 +176,26 @@ interface RegisterDao {
     @Query("DELETE FROM register_entries WHERE id = :id")
     suspend fun deleteEntry(id: String)
 
-    @Query("SELECT * FROM register_entries WHERE entryDate = :date ORDER BY createdAt ASC")
+    @Query("SELECT * FROM register_entries WHERE entryDate = :date ORDER BY createdAt ASC, rowid ASC")
     fun observeEntriesOn(date: String): Flow<List<RegisterEntryEntity>>
 
-    @Query("SELECT * FROM register_entries WHERE partyId = :partyId ORDER BY entryDate ASC, createdAt ASC")
+    @Query("SELECT * FROM register_entries WHERE partyId = :partyId ORDER BY entryDate ASC, createdAt ASC, rowid ASC")
     fun observeEntriesFor(partyId: String): Flow<List<RegisterEntryEntity>>
+
+    /** Parties most recently written to, newest first (for the entry form's party search). */
+    @Query(
+        "SELECT partyId FROM register_entries WHERE partyId IS NOT NULL " +
+            "GROUP BY partyId ORDER BY MAX(createdAt) DESC, MAX(rowid) DESC LIMIT 12"
+    )
+    fun observeRecentPartyIds(): Flow<List<String>>
+
+    /** The other halves (on the linked side) of this party's set-offs. */
+    @Query(
+        "SELECT * FROM register_entries WHERE pairedEntryId IN " +
+            "(SELECT id FROM register_entries WHERE partyId = :partyId)"
+    )
+    suspend fun setOffPartnersOf(partyId: String): List<RegisterEntryEntity>
+
+    @Query("UPDATE parties SET linkedPartyId = NULL, updatedAt = :now WHERE linkedPartyId = :partyId")
+    suspend fun clearLinksTo(partyId: String, now: Long)
 }

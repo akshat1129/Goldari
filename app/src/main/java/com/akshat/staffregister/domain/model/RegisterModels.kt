@@ -17,13 +17,14 @@ enum class RegisterEntryType {
     PURCHASE_ON_CREDIT,   // supplier, + amount
     PAYMENT_MADE,         // supplier, - amount
     DISCOUNT,             // either,   - amount (a small remainder let go at settlement)
-    OPENING_BALANCE;      // either,   + or - (carried over from the paper register)
+    OPENING_BALANCE,      // either,   + or - (carried over from the paper register)
+    SET_OFF;              // either,   - amount, always in pairs across two linked parties
 
     /** +1 or -1 for types with a fixed sign; 0 for the opening balance, which may be either. */
     val sign: Int
         get() = when (this) {
             CREDIT_SALE, PURCHASE_ON_CREDIT -> 1
-            PAYMENT_RECEIVED, PAYMENT_MADE, DISCOUNT -> -1
+            PAYMENT_RECEIVED, PAYMENT_MADE, DISCOUNT, SET_OFF -> -1
             OPENING_BALANCE -> 0
         }
 

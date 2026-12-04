@@ -62,8 +62,10 @@ import com.akshat.staffregister.core.formatInr
 import com.akshat.staffregister.core.paiseToInput
 import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.repository.PartyDraft
+import com.akshat.staffregister.domain.LinkRules
 import com.akshat.staffregister.domain.RegisterBalances
 import com.akshat.staffregister.domain.RegisterRules
+import com.akshat.staffregister.domain.model.PartyType
 import com.akshat.staffregister.domain.model.RegisterEntryType
 import com.akshat.staffregister.ui.common.AnimatedAmountText
 import com.akshat.staffregister.ui.common.SimpleFactory
@@ -79,10 +81,13 @@ private sealed interface EntryFormMode {
     data class Edit(val entry: RegisterEntryEntity) : EntryFormMode
 }
 
-/** A customer's or supplier's account: balance, quick entries and the full history. */
+/**
+ * A customer's or supplier's account: balance, quick entries and the full history. A person who is
+ * also on the other side (owner decision 20) gets a linked card with the overall figure and Set off.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PartyAccountScreen(partyId: String, onBack: () -> Unit) {
+fun PartyAccountScreen(partyId: String, onBack: () -> Unit, onOpenParty: (String) -> Unit = {}) {
     val container = rememberContainer()
     val scope = rememberCoroutineScope()
     val vm: PartyAccountViewModel = viewModel(
@@ -104,6 +109,10 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit) {
     var deleteEntry by remember { mutableStateOf<RegisterEntryEntity?>(null) }
     var deleteStep by remember { mutableIntStateOf(0) } // 0 = none, 1 = summary, 2 = type the name
     var typedName by remember { mutableStateOf("") }
+    var showSetOff by remember { mutableStateOf(false) }
+    var editSetOff by remember { mutableStateOf<RegisterEntryEntity?>(null) }
+    var showLink by remember { mutableStateOf(false) }
+    var showUnlink by remember { mutableStateOf(false) }
 
     fun showUndo(message: String, onUndo: () -> Unit) {
         scope.launch {
@@ -137,6 +146,12 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit) {
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 DropdownMenuItem(text = { Text("Edit details") }, onClick = { menuOpen = false; showEdit = true })
+                                if (party.linkedPartyId == null) {
+                                    val other = if (party.type == PartyType.CUSTOMER) "supplier" else "customer"
+                                    DropdownMenuItem(text = { Text("Also a $other…") }, onClick = { menuOpen = false; showLink = true })
+                                } else {
+                                    DropdownMenuItem(text = { Text("Unlink ${state.linked?.type?.label()?.lowercase() ?: "other side"}") }, onClick = { menuOpen = false; showUnlink = true })
+                                }
                                 if (party.isArchived) {
                                     DropdownMenuItem(text = { Text("Unarchive") }, onClick = { menuOpen = false; vm.setArchived(false) })
                                 } else {
@@ -199,6 +214,13 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit) {
                     }
                 }
             }
+            val sides = state.sides
+            val linked = state.linked
+            if (sides != null && linked != null) {
+                item {
+                    LinkedCard(sides, linked, onOpenOther = { onOpenParty(linked.id) }, onSetOff = { showSetOff = true })
+                }
+            }
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
@@ -230,36 +252,86 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit) {
         }
     }
 
-    // ----- add / edit an entry -----
+    // ----- add / edit an entry: everyday entries use the fast form; an opening balance keeps its own -----
     val mode = formMode
     if (mode != null && party != null) {
         val editing = (mode as? EntryFormMode.Edit)?.entry
-        // When editing, the entry's own amount is taken out so the preview shows the new balance.
-        val base = state.balancePaise - (editing?.takeIf { !it.settledToday }?.signedAmountPaise ?: 0L)
-        EntryFormDialog(
-            title = if (editing == null) "${(mode as EntryFormMode.Add).type.label()} · ${party.name}" else "Edit entry · ${party.name}",
-            confirmLabel = if (editing == null) "Save" else "Update",
-            partyName = party.name,
-            partyType = party.type,
-            baseBalancePaise = base,
-            origin = (mode as? EntryFormMode.Add)?.origin,
-            initialType = editing?.type ?: (mode as EntryFormMode.Add).type,
-            initialDate = editing?.entryDate ?: Dates.today(),
-            initialAmount = editing?.let { paiseToInput(abs(it.signedAmountPaise)) } ?: "",
-            initialNote = editing?.note ?: "",
-            initialOutstanding = editing?.let { it.signedAmountPaise >= 0 } ?: true,
-            onDismiss = { formMode = null },
-            onSubmit = { input ->
-                if (editing == null) {
-                    vm.addEntry(input) { id ->
-                        if (id != null) showUndo("${formatInr(input.amountPaise)} ${input.type.label().lowercase()} recorded") { vm.deleteEntry(id) }
-                    }
-                } else {
+        if (editing?.type == RegisterEntryType.OPENING_BALANCE) {
+            // When editing, the entry's own amount is taken out so the preview shows the new balance.
+            val base = state.balancePaise - editing.signedAmountPaise
+            EntryFormDialog(
+                title = "Edit opening balance · ${party.name}",
+                confirmLabel = "Update",
+                partyName = party.name,
+                partyType = party.type,
+                baseBalancePaise = base,
+                initialType = editing.type,
+                initialDate = editing.entryDate,
+                initialAmount = paiseToInput(abs(editing.signedAmountPaise)),
+                initialNote = editing.note ?: "",
+                initialOutstanding = editing.signedAmountPaise >= 0,
+                onDismiss = { formMode = null },
+                onSubmit = { input ->
                     vm.updateEntry(editing.id, input) { previous ->
                         if (previous != null) showUndo("Entry updated") { vm.revertEntry(previous) }
                     }
+                    formMode = null
                 }
-                formMode = null
+            )
+        } else {
+            val add = mode as? EntryFormMode.Add
+            RegisterEntryForm(
+                title = if (editing == null) "${add?.type?.label()} · ${party.name}" else "Edit entry · ${party.name}",
+                parties = state.allParties,
+                recentIds = emptyList(),
+                initialDate = Dates.today(),
+                rememberedMoney = vm.lastChoiceMoney,
+                origin = add?.origin,
+                fixedPartyId = party.id,
+                initialType = add?.type,
+                editing = editing,
+                onRememberChoice = { vm.lastChoiceMoney = it },
+                onCreateParty = { _, _, _, _ -> },
+                onDismiss = { formMode = null },
+                onSubmit = { draft, _ ->
+                    if (editing == null) {
+                        vm.addDraft(draft) { id ->
+                            if (id != null) showUndo("${formatInr(draft.amountPaise)} ${draft.type.label().lowercase()} recorded") { vm.deleteEntry(id) }
+                        }
+                    } else {
+                        vm.updateDraft(editing.id, draft) { previous ->
+                            if (previous != null) showUndo("Entry updated") { vm.revertEntry(previous) }
+                        }
+                    }
+                    formMode = null
+                }
+            )
+        }
+    }
+
+    // ----- set-off: new, or edit both halves -----
+    val sidesNow = state.sides
+    if (sidesNow != null && (showSetOff || editSetOff != null)) {
+        val editingSetOff = editSetOff
+        SetOffDialog(
+            sides = sidesNow,
+            editingPaise = editingSetOff?.let { abs(it.signedAmountPaise) },
+            initialDate = editingSetOff?.entryDate ?: Dates.today(),
+            initialNote = editingSetOff?.note ?: "",
+            onDismiss = { showSetOff = false; editSetOff = null },
+            onDelete = editingSetOff?.let { e -> { editSetOff = null; deleteEntry = e } },
+            onSubmit = { amount, date, note ->
+                if (editingSetOff == null) {
+                    vm.setOff(amount, date, note) { ids ->
+                        if (ids != null) showUndo("${formatInr(amount)} set off on both sides") { vm.deleteEntry(ids.first) }
+                    }
+                } else {
+                    vm.updateSetOff(editingSetOff.id, amount, date, note) { previous ->
+                        if (previous.isNotEmpty()) showUndo("Set-off updated") { vm.revertEntries(previous) }
+                    }
+                }
+                showSetOff = false
+                editSetOff = null
             }
         )
     }
@@ -267,7 +339,15 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit) {
     actionEntry?.let { e ->
         TransactionActionSheet(
             summary = "${e.type.label()} · ${formatInr(abs(e.signedAmountPaise))} · ${Dates.shortDisplay(e.entryDate)}",
-            onEdit = { formMode = EntryFormMode.Edit(e); actionEntry = null },
+            onEdit = {
+                if (e.type == RegisterEntryType.SET_OFF) {
+                    if (state.sides != null) editSetOff = e
+                    else vm.reportError("This set-off was made while ${party?.name ?: "the party"} was linked. Delete it here, or link the two again to edit it.")
+                } else {
+                    formMode = EntryFormMode.Edit(e)
+                }
+                actionEntry = null
+            },
             onDelete = { deleteEntry = e; actionEntry = null },
             onDismiss = { actionEntry = null }
         )
@@ -276,12 +356,13 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit) {
     val toDelete = deleteEntry
     if (toDelete != null && party != null) {
         val after = state.balancePaise - (if (toDelete.settledToday) 0L else toDelete.signedAmountPaise)
+        val bothSides = if (toDelete.type == RegisterEntryType.SET_OFF) " It is removed from both sides." else ""
         DeleteTransactionDialog(
             text = "Delete the ${toDelete.type.label().lowercase()} of ${formatInr(abs(toDelete.signedAmountPaise))} " +
-                "dated ${Dates.shortDisplay(toDelete.entryDate)}? Afterwards: ${balanceSentence(party.name, party.type, after)}.",
+                "dated ${Dates.shortDisplay(toDelete.entryDate)}?$bothSides Afterwards: ${balanceSentence(party.name, party.type, after)}.",
             onDismiss = { deleteEntry = null },
             onConfirm = {
-                vm.deleteEntry(toDelete.id) { removed -> if (removed != null) showUndo("Entry deleted") { vm.restoreEntry(removed) } }
+                vm.deleteEntry(toDelete.id) { removed -> if (removed.isNotEmpty()) showUndo("Entry deleted") { vm.restoreEntries(removed) } }
                 deleteEntry = null
             }
         )
@@ -298,7 +379,7 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit) {
             canChangeType = state.canChangeType,
             askOpeningBalance = false,
             onDismiss = { showEdit = false },
-            onConfirm = { draft, _ -> vm.saveDetails(draft); showEdit = false }
+            onConfirm = { draft, _, _ -> vm.saveDetails(draft); showEdit = false }
         )
     }
 
@@ -339,6 +420,16 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit) {
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("This removes ${party.name} and ${entriesPhrase(preview.entries)}.")
+                    preview.linkedName?.let { other ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "The link to $other is removed" + when (preview.setOffs) {
+                                0 -> "."
+                                1 -> ", and the 1 set-off is taken out of $other's account too."
+                                else -> ", and the ${preview.setOffs} set-offs are taken out of $other's account too."
+                            }
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Text(
                         if (balance == 0L) "Balance: ₹0, fully settled."
@@ -390,6 +481,35 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit) {
                 }
             },
             dismissButton = { TextButton(onClick = { closeDelete() }) { Text("Cancel") } }
+        )
+    }
+
+    if (showLink && party != null) {
+        val me = state.summary
+        if (me != null) {
+            LinkPartyDialog(
+                party = me,
+                candidates = LinkRules.candidates(me, state.allParties),
+                onPick = { vm.link(it.id); showLink = false },
+                onAddNew = { vm.addLinkedParty(); showLink = false },
+                onDismiss = { showLink = false }
+            )
+        }
+    }
+
+    if (showUnlink && party != null) {
+        val other = state.linked
+        AlertDialog(
+            onDismissRequest = { showUnlink = false },
+            title = { Text("Unlink ${other?.name ?: ""}?") },
+            text = {
+                Text(
+                    "The two accounts stay as they are, with their own balances and history, but no longer show each " +
+                        "other or the overall figure. Earlier set-offs stay in both histories."
+                )
+            },
+            confirmButton = { TextButton(onClick = { vm.unlink(); showUnlink = false }) { Text("Unlink") } },
+            dismissButton = { TextButton(onClick = { showUnlink = false }) { Text("Cancel") } }
         )
     }
 

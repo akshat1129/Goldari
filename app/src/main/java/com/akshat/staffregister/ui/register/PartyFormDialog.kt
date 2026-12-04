@@ -1,5 +1,6 @@
 package com.akshat.staffregister.ui.register
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -28,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -49,6 +52,8 @@ data class OpeningBalance(val amountPaise: Long, val outstanding: Boolean, val d
 /**
  * Add or edit a customer or supplier. The opening balance is only asked when adding (later it is
  * an entry in the party's history, edited there). A same-name warning never blocks saving.
+ * When adding, a party of the other type with the same name may be linked as the same person
+ * (owner decision 20): [onConfirm]'s third value is that party's id, or null.
  */
 @Composable
 fun PartyFormDialog(
@@ -61,7 +66,7 @@ fun PartyFormDialog(
     canChangeType: Boolean = true,
     askOpeningBalance: Boolean = true,
     onDismiss: () -> Unit,
-    onConfirm: (PartyDraft, OpeningBalance?) -> Unit
+    onConfirm: (PartyDraft, OpeningBalance?, String?) -> Unit
 ) {
     var name by remember { mutableStateOf(initial.name) }
     var type by remember { mutableStateOf(initial.type) }
@@ -76,6 +81,10 @@ fun PartyFormDialog(
     var showPicker by remember { mutableStateOf(false) }
 
     val sameName = RegisterRules.sameName(name, existing, excludeId = editingId)
+    // Adding only: the same name on the other side (customer vs supplier), not yet linked to anyone.
+    val linkable = if (editingId != null) null else
+        sameName.firstOrNull { it.type != type && it.linkedPartyId == null && !it.isArchived }
+    var linkChosen by remember { mutableStateOf(false) }
 
     GrowInDialog(origin = origin, onDismiss = onDismiss) {
         Surface(
@@ -97,6 +106,10 @@ fun PartyFormDialog(
                     supportingText = {
                         when {
                             nameError -> Text("Name is required")
+                            linkable != null -> Text(
+                                "A ${linkable.type.label().lowercase()} with this name is in the ${linkable.book.label()}.",
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
                             sameName.isNotEmpty() -> {
                                 val other = sameName.first()
                                 Text(
@@ -109,6 +122,20 @@ fun PartyFormDialog(
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (linkable != null) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { linkChosen = !linkChosen },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = linkChosen, onCheckedChange = { linkChosen = it })
+                        Text(
+                            "Same person: link with that ${linkable.type.label().lowercase()}, so each account shows the other " +
+                                "side and the two can be set off.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
 
                 Text("Type", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -204,7 +231,8 @@ fun PartyFormDialog(
                         if (!nameError && !openingError) {
                             onConfirm(
                                 PartyDraft(name, type, book, phone.ifBlank { null }, note.ifBlank { null }),
-                                openingPaise?.takeIf { askOpeningBalance }?.let { OpeningBalance(it, outstanding, openingDate) }
+                                openingPaise?.takeIf { askOpeningBalance }?.let { OpeningBalance(it, outstanding, openingDate) },
+                                linkable?.id?.takeIf { linkChosen }
                             )
                         }
                     }) { Text(confirmLabel) }

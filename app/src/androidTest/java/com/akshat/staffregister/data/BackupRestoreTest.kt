@@ -104,4 +104,31 @@ class BackupRestoreTest {
         assertEquals(listOf(entry), snapshot.registerEntries)
         assertEquals(2, snapshot.formatVersion)
     }
+
+    /** Phase R2: a linked customer and supplier with a set-off go through a backup and restore intact. */
+    @Test fun linksAndSetOffsSurviveBackupAndRestore() = runBlocking {
+        val register = com.akshat.staffregister.data.repository.RegisterRepository(db) { "2026-12-05" }
+        val customer = register.addParty(
+            com.akshat.staffregister.data.repository.PartyDraft("Ramesh", PartyType.CUSTOMER, RegisterBook.MAIN, null, null)
+        )!!
+        val supplier = register.addLinkedParty(customer)!!
+        register.addEntry(customer, RegisterEntryType.CREDIT_SALE, "2026-12-01", 500_000, null)
+        register.addEntry(supplier, RegisterEntryType.PURCHASE_ON_CREDIT, "2026-12-01", 300_000, null)
+        register.setOff(customer, 300_000, "2026-12-05", null)!!
+
+        val snapshot = repo.createSnapshot()
+        val text = com.akshat.staffregister.data.backup.BackupCodec.encode(snapshot)
+        db.backupDao().clearRegisterEntries()
+        db.backupDao().clearParties()
+        repo.restore(com.akshat.staffregister.data.backup.BackupCodec.decode(text))
+
+        val dao = db.registerDao()
+        assertEquals(supplier, dao.getParty(customer)!!.linkedPartyId)
+        assertEquals(customer, dao.getParty(supplier)!!.linkedPartyId)
+        assertEquals(200_000L, dao.partyBalance(customer))
+        assertEquals(0L, dao.partyBalance(supplier))
+        // The restored pair still deletes as one.
+        val setOff = db.backupDao().registerEntries().first { it.type == RegisterEntryType.SET_OFF }
+        assertEquals(2, register.deleteEntry(setOff.id).size)
+    }
 }

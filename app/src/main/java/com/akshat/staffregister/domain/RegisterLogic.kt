@@ -24,7 +24,9 @@ data class PartySummary(
     val phone: String?,
     val note: String?,
     val isArchived: Boolean,
-    val balancePaise: Long
+    val balancePaise: Long,
+    /** The same person's party of the other type, if linked (owner decision 20). */
+    val linkedPartyId: String? = null
 )
 
 /** Shop-wide totals shown above a party list. */
@@ -124,6 +126,29 @@ object RegisterRules {
         else -> type.sign * amountPaise
     }
 
+    /**
+     * Checks one entry as the daily page form makes it: a saved party ([partyType] set) or a
+     * one-off name ([partyType] null). Null when fine, otherwise a message for the owner.
+     * Set-offs are never made here; they come in pairs from a linked party's account.
+     */
+    fun draftError(
+        partyType: PartyType?,
+        oneOffName: String?,
+        entryType: RegisterEntryType,
+        amountPaise: Long,
+        date: String,
+        today: String,
+        settledToday: Boolean
+    ): String? = when {
+        entryType == RegisterEntryType.SET_OFF -> "A set-off is made from a linked party's account"
+        partyType == null && oneOffName.isNullOrBlank() -> "Choose a party, or type a name for a deal settled today"
+        partyType == null && !(settledToday && entryType.canBeSettledToday) ->
+            "A name that is not saved can only be used for a sale or purchase settled today"
+        settledToday && !entryType.canBeSettledToday -> "Only a sale or purchase can be settled today"
+        partyType != null -> entryError(partyType, entryType, amountPaise, date, today)
+        else -> basicError(amountPaise, date, today)
+    }
+
     /** Null when the entry is fine, otherwise a message for the owner. */
     fun entryError(
         partyType: PartyType,
@@ -131,20 +156,30 @@ object RegisterRules {
         amountPaise: Long,
         date: String,
         today: String
-    ): String? = when {
+    ): String? = basicError(amountPaise, date, today)
+        ?: if (!allowed(partyType, entryType)) "This kind of entry does not fit this party" else null
+
+    /** Amount above zero and a valid date that is not in the future. */
+    fun basicError(amountPaise: Long, date: String, today: String): String? = when {
         amountPaise <= 0 -> "Enter an amount above 0"
         !DATE.matches(date) -> "Choose a valid date"
         date > today -> "Future dates are not allowed"
-        !allowed(partyType, entryType) -> "This kind of entry does not fit this party"
         else -> null
     }
 
+    /** "Goods" (sale / purchase on credit) or "money" (payment): the form remembers the last one. */
+    fun typeFor(partyType: PartyType, money: Boolean): RegisterEntryType = entryTypesFor(partyType)[if (money) 1 else 0]
+
+    /** For a one-off name (no saved party) only goods settled the same day are possible. */
+    val oneOffTypes: List<RegisterEntryType> = listOf(RegisterEntryType.CREDIT_SALE, RegisterEntryType.PURCHASE_ON_CREDIT)
+
     /**
      * A party's type decides its entry types, so it can only change while the party has nothing
-     * but an opening balance (whose meaning, "money is outstanding", fits either type).
+     * but an opening balance (whose meaning, "money is outstanding", fits either type). A linked
+     * party keeps its type, because a link is always one customer and one supplier.
      */
-    fun canChangeType(entryTypes: List<RegisterEntryType>): Boolean =
-        entryTypes.all { it == RegisterEntryType.OPENING_BALANCE }
+    fun canChangeType(entryTypes: List<RegisterEntryType>, linked: Boolean = false): Boolean =
+        !linked && entryTypes.all { it == RegisterEntryType.OPENING_BALANCE }
 
     /** Lower case with spaces and punctuation removed, so "Sharma  Stores." and "sharma stores" match. */
     fun normalizeName(name: String): String = name.lowercase().filter { it.isLetterOrDigit() }
@@ -160,4 +195,82 @@ object RegisterRules {
     fun deleteConfirmations(balancePaise: Long): Int = if (balancePaise == 0L) 1 else 2
 
     private val DATE = Regex("""\d{4}-\d{2}-\d{2}""")
+}
+
+/** Money in and Money out for one day of the daily page (scope 5.4). */
+data class DailyTotals(val moneyInPaise: Long, val moneyOutPaise: Long)
+
+object DailyPageLogic {
+    /**
+     * Money in = payments received + sales settled the same day. Money out = payments made +
+     * purchases settled the same day. Unsettled sales and purchases move no cash, and neither do
+     * discounts, opening balances or set-offs, so none of those count.
+     */
+    fun totals(lines: List<RegisterLine>): DailyTotals {
+        var moneyIn = 0L
+        var moneyOut = 0L
+        lines.forEach { l ->
+            val amount = kotlin.math.abs(l.signedAmountPaise)
+            when (l.type) {
+                RegisterEntryType.PAYMENT_RECEIVED -> moneyIn += amount
+                RegisterEntryType.CREDIT_SALE -> if (l.settledToday) moneyIn += amount
+                RegisterEntryType.PAYMENT_MADE -> moneyOut += amount
+                RegisterEntryType.PURCHASE_ON_CREDIT -> if (l.settledToday) moneyOut += amount
+                else -> Unit
+            }
+        }
+        return DailyTotals(moneyIn, moneyOut)
+    }
+}
+
+/** The party search in the entry form. */
+object PartyPickerLogic {
+    /**
+     * With no query: the recently used parties, most recent first. With a query: parties whose
+     * name, note or phone matches, names starting with the query first, recently used next.
+     * Archived parties are never offered.
+     */
+    fun suggestions(parties: List<PartySummary>, recentIds: List<String>, query: String, limit: Int = 8): List<PartySummary> {
+        val active = parties.filter { !it.isArchived }
+        val rank = recentIds.withIndex().associate { it.value to it.index }
+        val q = query.trim()
+        if (q.isEmpty()) return recentIds.mapNotNull { id -> active.firstOrNull { it.id == id } }.take(limit)
+        val matches = PartyListLogic.apply(active, q, PartyFilter.ALL, PartySort.NAME)
+        return matches.sortedWith(
+            compareBy<PartySummary> { if (it.name.startsWith(q, ignoreCase = true)) 0 else 1 }
+                .thenBy { rank[it.id] ?: Int.MAX_VALUE }
+        ).take(limit)
+    }
+}
+
+/** A person who is both customer and supplier: two parties, linked (scope 5.6). */
+object LinkRules {
+    /** Null when the two may be linked, otherwise the reason. */
+    fun linkError(a: PartySummary, b: PartySummary): String? = when {
+        a.id == b.id -> "A party cannot be linked to itself"
+        a.type == b.type -> "A link joins one customer and one supplier"
+        a.linkedPartyId != null && a.linkedPartyId != b.id -> "${a.name} is already linked to someone else"
+        b.linkedPartyId != null && b.linkedPartyId != a.id -> "${b.name} is already linked to someone else"
+        else -> null
+    }
+
+    /** Parties [party] could be linked to: the other type, not archived, not linked elsewhere. Same name first. */
+    fun candidates(party: PartySummary, all: List<PartySummary>): List<PartySummary> {
+        val key = RegisterRules.normalizeName(party.name)
+        return all.filter { !it.isArchived && linkError(party, it) == null }
+            .sortedWith(
+                compareBy<PartySummary> { if (RegisterRules.normalizeName(it.name) == key) 0 else 1 }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+            )
+    }
+
+    /**
+     * The overall figure for the person: what they owe the shop on the customer side less what the
+     * shop owes them on the supplier side. Positive = overall to receive, negative = overall to pay.
+     */
+    fun net(customerBalancePaise: Long, supplierBalancePaise: Long): Long = customerBalancePaise - supplierBalancePaise
+
+    /** The set-off offered: the smaller of the two balances when both sides have money outstanding, else 0. */
+    fun suggestedSetOff(customerBalancePaise: Long, supplierBalancePaise: Long): Long =
+        if (customerBalancePaise > 0 && supplierBalancePaise > 0) minOf(customerBalancePaise, supplierBalancePaise) else 0L
 }

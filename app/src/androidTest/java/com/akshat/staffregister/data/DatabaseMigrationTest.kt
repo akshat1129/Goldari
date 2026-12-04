@@ -21,10 +21,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The shop phone holds real attendance data in database version 1. This builds a version 1
- * database from the exported schema (schemas/.../1.json), fills it with records, then opens it with
- * the app's own Room setup, exactly as the updated app will on the phone. Room runs the 1 -> 2
- * upgrade and checks the result against the version 2 schema as it opens; any mismatch throws.
+ * The shop phone holds real attendance data in database version 1 (and a test phone may hold
+ * version 2 from Phase R1). This builds an older database from its exported schema
+ * (schemas/.../N.json), fills it with records, then opens it with the app's own Room setup, exactly
+ * as the updated app will on the phone. Room runs every upgrade up to the current version and checks
+ * the result against that version's schema as it opens; any mismatch throws.
  *
  * (Room's MigrationTestHelper is not used: it needs a newer kotlinx-serialization than the app
  * ships, and changing the app's libraries just for a test helper is not worth the risk.)
@@ -45,13 +46,15 @@ class DatabaseMigrationTest {
         return JSONObject(text).getJSONObject("database")
     }
 
-    /** Creates the tables, indices and Room bookkeeping of version 1, then the shop's records. */
-    private fun createVersion1Database() {
-        val v1 = schema(1)
+    private val currentVersion = 3
+
+    /** Creates the tables, indices and Room bookkeeping of an old [version], then the shop's records. */
+    private fun createDatabase(version: Int, extra: (SQLiteDatabase) -> Unit = {}) {
+        val old = schema(version)
         val file = context.getDatabasePath(dbName).apply { parentFile?.mkdirs() }
         val db = SQLiteDatabase.openOrCreateDatabase(file, null)
         try {
-            val entities = v1.getJSONArray("entities")
+            val entities = old.getJSONArray("entities")
             for (i in 0 until entities.length()) {
                 val entity = entities.getJSONObject(i)
                 val table = entity.getString("tableName")
@@ -61,9 +64,9 @@ class DatabaseMigrationTest {
                     db.execSQL(indices.getJSONObject(j).getString("createSql").replace("\${TABLE_NAME}", table))
                 }
             }
-            val setup = v1.getJSONArray("setupQueries")
+            val setup = old.getJSONArray("setupQueries")
             for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
-            db.version = 1
+            db.version = version
 
             db.execSQL("INSERT INTO employees (id, name, isActive, notes, createdAt, updatedAt) VALUES ('e1', 'Ravi', 1, 'driver', 1, 2)")
             db.execSQL("INSERT INTO employees (id, name, isActive, notes, createdAt, updatedAt) VALUES ('e2', 'Sunil', 0, NULL, 1, 2)")
@@ -84,8 +87,20 @@ class DatabaseMigrationTest {
                 "INSERT INTO audit_log (entityType, entityId, action, beforeValue, afterValue, changedAt) " +
                     "VALUES ('attendance', 'a1', 'SET_FIRST', 'UNMARKED', 'PRESENT', 9)"
             )
+            extra(db)
         } finally {
             db.close()
+        }
+    }
+
+    private fun createVersion1Database() = createDatabase(1)
+
+    private fun assertCurrentSchema(db: StaffDatabase) {
+        val sql = db.openHelper.readableDatabase
+        assertEquals(currentVersion, sql.version)
+        sql.query("SELECT identity_hash FROM room_master_table WHERE id = 42").use { c ->
+            c.moveToFirst()
+            assertEquals(schema(currentVersion).getString("identityHash"), c.getString(0))
         }
     }
 
@@ -104,13 +119,8 @@ class DatabaseMigrationTest {
             assertEquals(1, backup.audit().size)
             assertEquals(15_000L, db.ledgerDao().getBalance("e1"))
 
-            // Upgraded to version 2 with the version 2 schema's identity.
-            val sql = db.openHelper.readableDatabase
-            assertEquals(2, sql.version)
-            sql.query("SELECT identity_hash FROM room_master_table WHERE id = 42").use { c ->
-                c.moveToFirst()
-                assertEquals(schema(2).getString("identityHash"), c.getString(0))
-            }
+            // Upgraded (1 -> 2 -> 3) to the current schema's identity.
+            assertCurrentSchema(db)
 
             // The new tables start empty and accept register data, including the foreign key.
             assertEquals(0, backup.parties().size)
@@ -133,6 +143,40 @@ class DatabaseMigrationTest {
             val today = register.observeEntriesOn("2026-12-05").first()
             assertEquals(2, today.size)
             assertNull(today.last().partyId)
+        } finally {
+            db.close()
+        }
+    }
+
+    /** A phone already on version 2 (Phase R1) keeps its parties and entries; the new links start empty. */
+    @Test fun upgradeFromVersion2KeepsTheRegister() = runBlocking {
+        createDatabase(2) { db ->
+            db.execSQL(
+                "INSERT INTO parties (id, name, type, book, phone, note, isArchived, createdAt, updatedAt) " +
+                    "VALUES ('p1', 'Sharma Stores', 'CUSTOMER', 'MAIN', '98450', NULL, 0, 1, 1)"
+            )
+            db.execSQL(
+                "INSERT INTO register_entries (id, partyId, oneOffName, entryDate, type, signedAmountPaise, settledToday, note, createdAt, updatedAt) " +
+                    "VALUES ('re1', 'p1', NULL, '2026-12-01', 'CREDIT_SALE', 2700000, 0, 'bill', 2, 2)"
+            )
+            db.execSQL(
+                "INSERT INTO register_entries (id, partyId, oneOffName, entryDate, type, signedAmountPaise, settledToday, note, createdAt, updatedAt) " +
+                    "VALUES ('re2', NULL, 'Walk-in', '2026-12-01', 'CREDIT_SALE', 50000, 1, NULL, 3, 3)"
+            )
+        }
+        val db = Room.databaseBuilder(context, StaffDatabase::class.java, dbName).build()
+        try {
+            assertCurrentSchema(db)
+            assertEquals(2, db.backupDao().employees().size)
+            val party = db.registerDao().getParty("p1")!!
+            assertEquals("Sharma Stores", party.name)
+            assertNull(party.linkedPartyId)
+            assertEquals(2_700_000L, db.registerDao().partyBalance("p1"))
+            val entries = db.backupDao().registerEntries().sortedBy { it.id }
+            assertEquals(listOf("re1", "re2"), entries.map { it.id })
+            assertEquals("bill", entries[0].note)
+            assertNull(entries[0].pairedEntryId)
+            assertEquals("Walk-in", entries[1].oneOffName)
         } finally {
             db.close()
         }

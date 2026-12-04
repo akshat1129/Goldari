@@ -257,7 +257,14 @@ fun StaffNavHost(showPermissionPrompt: Boolean = true) {
                 arguments = listOf(navArgument("partyId") { type = NavType.StringType })
             ) { backStackEntry ->
                 val id = backStackEntry.arguments?.getString("partyId")
-                if (id != null) PartyAccountScreen(partyId = id, onBack = { nav.popBackStack() })
+                if (id != null) {
+                    PartyAccountScreen(
+                        partyId = id,
+                        onBack = { nav.popBackStack() },
+                        // The linked side replaces this account, so Back still returns to the list.
+                        onOpenParty = { other -> nav.navigate(Routes.party(other)) { popUpTo(Routes.PARTY) { inclusive = true } } }
+                    )
+                }
             }
             composable(Routes.ARCHIVED_PARTIES) {
                 ArchivedPartiesScreen(onOpenParty = { nav.navigate(Routes.party(it)) }, onBack = { nav.popBackStack() })

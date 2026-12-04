@@ -22,6 +22,8 @@ import org.json.JSONObject
  * Version history:
  *  1 - attendance lateral only (employees, wage rates, attendance, staff ledger, audit log).
  *  2 - adds the register lateral (parties, register entries). Version 1 files still restore.
+ *      From Phase R2 a party may carry "linkedPartyId" and an entry "pairedEntryId" (set-offs).
+ *      Both are optional, so format 2 files written before R2 read exactly as before.
  */
 object BackupCodec {
     const val FORMAT_VERSION = 2
@@ -129,13 +131,13 @@ object BackupCodec {
     private fun partyJson(p: PartyEntity) = JSONObject()
         .put("id", p.id).put("name", p.name).put("type", p.type.name).put("book", p.book.name)
         .putOpt("phone", p.phone).putOpt("note", p.note).put("isArchived", p.isArchived)
-        .put("createdAt", p.createdAt).put("updatedAt", p.updatedAt)
+        .put("createdAt", p.createdAt).put("updatedAt", p.updatedAt).putOpt("linkedPartyId", p.linkedPartyId)
 
     private fun registerEntryJson(e: RegisterEntryEntity) = JSONObject()
         .put("id", e.id).putOpt("partyId", e.partyId).putOpt("oneOffName", e.oneOffName)
         .put("entryDate", e.entryDate).put("type", e.type.name).put("signedAmountPaise", e.signedAmountPaise)
         .put("settledToday", e.settledToday).putOpt("note", e.note)
-        .put("createdAt", e.createdAt).put("updatedAt", e.updatedAt)
+        .put("createdAt", e.createdAt).put("updatedAt", e.updatedAt).putOpt("pairedEntryId", e.pairedEntryId)
 
     // ---- decoding helpers ----
     private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
@@ -172,14 +174,16 @@ object BackupCodec {
         id = o.getString("id"), name = o.getString("name"),
         type = PartyType.valueOf(o.getString("type")), book = RegisterBook.valueOf(o.getString("book")),
         phone = o.stringOrNull("phone"), note = o.stringOrNull("note"), isArchived = o.getBoolean("isArchived"),
-        createdAt = o.getLong("createdAt"), updatedAt = o.getLong("updatedAt")
+        createdAt = o.getLong("createdAt"), updatedAt = o.getLong("updatedAt"),
+        linkedPartyId = o.stringOrNull("linkedPartyId")
     )
 
     private fun registerEntry(o: JSONObject) = RegisterEntryEntity(
         id = o.getString("id"), partyId = o.stringOrNull("partyId"), oneOffName = o.stringOrNull("oneOffName"),
         entryDate = o.getString("entryDate"), type = RegisterEntryType.valueOf(o.getString("type")),
         signedAmountPaise = o.getLong("signedAmountPaise"), settledToday = o.getBoolean("settledToday"),
-        note = o.stringOrNull("note"), createdAt = o.getLong("createdAt"), updatedAt = o.getLong("updatedAt")
+        note = o.stringOrNull("note"), createdAt = o.getLong("createdAt"), updatedAt = o.getLong("updatedAt"),
+        pairedEntryId = o.stringOrNull("pairedEntryId")
     )
 
     private fun audit(o: JSONObject) = AuditLogEntity(

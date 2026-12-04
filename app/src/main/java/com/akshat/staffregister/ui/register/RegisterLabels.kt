@@ -25,6 +25,7 @@ fun RegisterEntryType.label(): String = when (this) {
     RegisterEntryType.PAYMENT_MADE -> "Payment made"
     RegisterEntryType.DISCOUNT -> "Discount"
     RegisterEntryType.OPENING_BALANCE -> "Opening balance"
+    RegisterEntryType.SET_OFF -> "Set-off"
 }
 
 fun PartyType.label(): String = when (this) {
@@ -59,6 +60,34 @@ fun balanceSentence(name: String, type: PartyType, balancePaise: Long, future: B
         type == PartyType.CUSTOMER -> if (future) "$name will owe the shop $amount" else "$name owes the shop $amount"
         else -> if (future) "The shop will owe $name $amount" else "The shop owes $name $amount"
     }
+}
+
+/** The customer side of a linked person, e.g. "Ramesh owes the shop ₹5,000". */
+fun customerSideSentence(name: String, balancePaise: Long): String = when {
+    balancePaise > 0 -> "$name owes the shop ${formatInr(balancePaise)}"
+    balancePaise < 0 -> "$name has paid ${formatInr(-balancePaise)} in advance"
+    else -> "Nothing due on the customer side"
+}
+
+/** The supplier side of a linked person, e.g. "The shop owes Ramesh ₹3,000". */
+fun supplierSideSentence(name: String, balancePaise: Long): String = when {
+    balancePaise > 0 -> "The shop owes $name ${formatInr(balancePaise)}"
+    balancePaise < 0 -> "The shop has paid $name ${formatInr(-balancePaise)} in advance"
+    else -> "Nothing due on the supplier side"
+}
+
+/** The person's overall figure across both sides: customer balance less supplier balance. */
+fun overallSentence(netPaise: Long): String = when {
+    netPaise > 0 -> "Overall ${formatInr(netPaise)} to receive"
+    netPaise < 0 -> "Overall ${formatInr(-netPaise)} to pay"
+    else -> "Overall settled"
+}
+
+/** The small tag on a daily page row: where the entry went. */
+fun dailyTag(settledToday: Boolean, book: RegisterBook?): String = when {
+    settledToday -> "Settled"
+    book == RegisterBook.LOCAL -> "Local"
+    else -> "Register"
 }
 
 /** "no entries", "their 1 entry", "all 3 of their entries" */

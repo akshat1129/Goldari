@@ -68,7 +68,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.akshat.staffregister.core.Dates
 import com.akshat.staffregister.domain.model.AttendanceStatus
 import com.akshat.staffregister.domain.model.Half
+import com.akshat.staffregister.ui.common.DateBar
 import com.akshat.staffregister.ui.common.EmployeeFormDialog
+import com.akshat.staffregister.ui.common.dateSlide
 import com.akshat.staffregister.ui.common.SimpleFactory
 import com.akshat.staffregister.ui.common.cellLabel
 import com.akshat.staffregister.ui.common.rememberContainer
@@ -191,41 +193,6 @@ fun AttendanceScreen(
             onPick = { vm.setDate(it) },
             onDismiss = { showPicker = false }
         )
-    }
-}
-
-@Composable
-private fun DateBar(
-    date: String,
-    canGoNext: Boolean,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-    onPick: () -> Unit
-) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onPrev) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous day")
-        }
-        TextButton(onClick = onPick, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            AnimatedContent(
-                targetState = date,
-                transitionSpec = dateSlide { it },
-                label = "dateLabel"
-            ) { d ->
-                Text(
-                    Dates.compact(d),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium
-                )
-            }
-        }
-        IconButton(onClick = onNext, enabled = canGoNext) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next day")
-        }
     }
 }
 
@@ -370,9 +337,3 @@ private fun DatePickerHost(initial: String, onPick: (String) -> Unit, onDismiss:
     }
 }
 
-/** Slides forward in time in from the right and backward in from the left. */
-private fun <S> dateSlide(dateOf: (S) -> String): AnimatedContentTransitionScope<S>.() -> ContentTransform = {
-    val dir = if (dateOf(targetState) > dateOf(initialState)) 1 else -1
-    (slideInHorizontally(tween(260)) { it * dir } + fadeIn(tween(260))) togetherWith
-            (slideOutHorizontally(tween(260)) { -it * dir } + fadeOut(tween(160)))
-}

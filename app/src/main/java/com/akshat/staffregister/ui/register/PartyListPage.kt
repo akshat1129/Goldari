@@ -155,8 +155,8 @@ fun PartyListPage(book: RegisterBook, onOpenParty: (String) -> Unit, onOpenArchi
             origin = addTracker.windowCenter,
             initial = PartyDraft("", PartyType.CUSTOMER, book, null, null),
             onDismiss = { showAdd = false },
-            onConfirm = { draft, opening ->
-                vm.addParty(draft, opening)
+            onConfirm = { draft, opening, linkTo ->
+                vm.addParty(draft, opening, linkTo)
                 showAdd = false
             }
         )

@@ -1,0 +1,254 @@
+package com.akshat.staffregister.ui.register
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.akshat.staffregister.core.Dates
+import com.akshat.staffregister.core.formatInr
+import com.akshat.staffregister.data.local.RegisterEntryEntity
+import com.akshat.staffregister.data.repository.DailyEntry
+import com.akshat.staffregister.domain.model.RegisterEntryType
+import com.akshat.staffregister.ui.common.AnimatedAmountText
+import com.akshat.staffregister.ui.common.DateBar
+import com.akshat.staffregister.ui.common.SimpleFactory
+import com.akshat.staffregister.ui.common.WorkDatePickerDialog
+import com.akshat.staffregister.ui.common.rememberContainer
+import com.akshat.staffregister.ui.common.rememberOriginTracker
+import com.akshat.staffregister.ui.ledger.DeleteTransactionDialog
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+private sealed interface DailyForm {
+    data class Add(val origin: Offset?) : DailyForm
+    data class Edit(val entry: RegisterEntryEntity) : DailyForm
+}
+
+/**
+ * The daily page (scope 6.1): a date bar, Money in / Money out for that day, the day's entries in
+ * the order they were written, and a large Add entry button. Tapping an entry opens it for editing.
+ * Opening balances and set-offs are changed from the party's account, so tapping one opens it.
+ */
+@Composable
+fun DailyPage(onOpenParty: (String) -> Unit) {
+    val container = rememberContainer()
+    val vm: DailyPageViewModel = viewModel(key = "daily-page", factory = SimpleFactory { DailyPageViewModel(container) })
+    val state by vm.uiState.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val addTracker = rememberOriginTracker()
+    val cs = MaterialTheme.colorScheme
+
+    var form by remember { mutableStateOf<DailyForm?>(null) }
+    var confirmDelete by remember { mutableStateOf<RegisterEntryEntity?>(null) }
+    var showPicker by remember { mutableStateOf(false) }
+
+    fun showUndo(message: String, onUndo: () -> Unit) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = message, actionLabel = "Undo", withDismissAction = true, duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) onUndo()
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 104.dp)) {
+            item {
+                DateBar(
+                    date = state.date,
+                    canGoNext = !state.isToday,
+                    onPrev = { vm.shiftDay(-1) },
+                    onNext = { vm.shiftDay(1) },
+                    onPick = { showPicker = true }
+                )
+            }
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = cs.surfaceContainer,
+                    border = BorderStroke(1.dp, cs.outlineVariant),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Row(Modifier.padding(16.dp)) {
+                        DayTotal("Money in", state.totals.moneyInPaise, Modifier.weight(1f))
+                        DayTotal("Money out", state.totals.moneyOutPaise, Modifier.weight(1f))
+                    }
+                }
+            }
+            if (!state.isLoading && state.rows.isEmpty()) {
+                item {
+                    Text(
+                        if (state.isToday) "Nothing written today yet.\nTap Add entry to write the first one."
+                        else "Nothing was written on ${Dates.shortDisplay(state.date)}.",
+                        color = cs.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(24.dp)
+                    )
+                }
+            }
+            items(state.rows, key = { it.entry.id }) { row ->
+                DailyRow(
+                    row,
+                    onClick = {
+                        val e = row.entry
+                        if ((e.type == RegisterEntryType.OPENING_BALANCE || e.type == RegisterEntryType.SET_OFF) && e.partyId != null) {
+                            onOpenParty(e.partyId)
+                        } else {
+                            form = DailyForm.Edit(e)
+                        }
+                    },
+                    modifier = Modifier.animateItem()
+                )
+            }
+        }
+
+        SnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp))
+        ExtendedFloatingActionButton(
+            onClick = { addTracker.mark(); form = DailyForm.Add(addTracker.windowCenter) },
+            icon = { Icon(Icons.Default.Add, contentDescription = null) },
+            text = { Text("Add entry") },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).then(addTracker.modifier)
+        )
+    }
+
+    val f = form
+    if (f != null) {
+        val editing = (f as? DailyForm.Edit)?.entry
+        RegisterEntryForm(
+            title = if (editing == null) "Add entry" else "Edit entry",
+            parties = state.parties,
+            recentIds = state.recentIds,
+            initialDate = state.date,
+            rememberedMoney = vm.lastChoiceMoney,
+            origin = (f as? DailyForm.Add)?.origin,
+            editing = editing,
+            allowAddAnother = editing == null,
+            onRememberChoice = { vm.lastChoiceMoney = it },
+            onCreateParty = { draft, opening, linkTo, onAdded -> vm.addParty(draft, opening, linkTo, onAdded) },
+            onDelete = editing?.let { e -> { form = null; confirmDelete = e } },
+            onDismiss = { form = null },
+            onSubmit = { draft, addAnother ->
+                if (editing == null) {
+                    vm.add(draft) { id ->
+                        if (id != null) showUndo("${formatInr(draft.amountPaise)} ${draft.type.label().lowercase()} saved") { vm.delete(id) }
+                    }
+                    // Back-dated entries belong to their own day: show that day.
+                    if (draft.date != state.date) vm.setDate(draft.date)
+                } else {
+                    vm.update(editing.id, draft) { previous ->
+                        if (previous != null) showUndo("Entry updated") { vm.revert(previous) }
+                    }
+                }
+                if (!addAnother) form = null
+            }
+        )
+    }
+
+    confirmDelete?.let { e ->
+        val name = state.rows.firstOrNull { it.entry.id == e.id }?.name ?: e.oneOffName ?: ""
+        DeleteTransactionDialog(
+            text = "Delete the ${e.type.label().lowercase()} of ${formatInr(abs(e.signedAmountPaise))} for $name " +
+                "dated ${Dates.shortDisplay(e.entryDate)}?",
+            onDismiss = { confirmDelete = null },
+            onConfirm = {
+                vm.delete(e.id) { removed -> if (removed.isNotEmpty()) showUndo("Entry deleted") { vm.restore(removed) } }
+                confirmDelete = null
+            }
+        )
+    }
+
+    if (showPicker) {
+        WorkDatePickerDialog(initial = state.date, onPick = { vm.setDate(it) }, onDismiss = { showPicker = false })
+    }
+}
+
+@Composable
+private fun DayTotal(label: String, paise: Long, modifier: Modifier) {
+    Column(modifier) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        AnimatedAmountText(paise, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** One line of the daily page: name, kind (and note), amount and where it went. */
+@Composable
+private fun DailyRow(row: DailyEntry, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val e = row.entry
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        color = cs.surfaceContainer,
+        border = BorderStroke(1.dp, cs.outlineVariant),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(row.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    e.type.label() +
+                        // The two halves of a set-off share a name, so say which side each is.
+                        (if (e.type == RegisterEntryType.SET_OFF) row.partyType?.let { " (${it.label().lowercase()} side)" } ?: "" else "") +
+                        (e.note?.let { " · $it" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(formatInr(abs(e.signedAmountPaise)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                DailyTagChip(dailyTag(e.settledToday, row.book), Modifier.padding(top = 4.dp))
+            }
+        }
+    }
+}
+
+/** "Settled", "Register" or "Local": text, never colour alone. */
+@Composable
+private fun DailyTagChip(tag: String, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    val (bg, fg) = when (tag) {
+        "Settled" -> cs.surfaceContainerHighest to cs.onSurfaceVariant
+        "Local" -> cs.tertiaryContainer to cs.onTertiaryContainer
+        else -> cs.secondaryContainer to cs.onSecondaryContainer
+    }
+    Surface(shape = RoundedCornerShape(10.dp), color = bg, modifier = modifier) {
+        Text(tag, color = fg, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
+    }
+}

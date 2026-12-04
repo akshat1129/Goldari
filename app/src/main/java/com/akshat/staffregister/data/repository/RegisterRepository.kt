@@ -7,6 +7,7 @@ import com.akshat.staffregister.data.local.AuditLogEntity
 import com.akshat.staffregister.data.local.PartyEntity
 import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.local.StaffDatabase
+import com.akshat.staffregister.domain.LinkRules
 import com.akshat.staffregister.domain.PartySummary
 import com.akshat.staffregister.domain.RegisterRules
 import com.akshat.staffregister.domain.model.PartyType
@@ -25,13 +26,35 @@ data class PartyDraft(
     val note: String?
 )
 
-/** What deleting a party would remove, shown before the owner confirms. */
-data class PartyDeletePreview(val entries: Int, val balancePaise: Long)
+/**
+ * What deleting a party would remove, shown before the owner confirms. [linkedName] is the linked
+ * party, if any; [setOffs] is how many set-offs will also disappear from that party's history.
+ */
+data class PartyDeletePreview(val entries: Int, val balancePaise: Long, val linkedName: String? = null, val setOffs: Int = 0)
+
+/**
+ * One entry as the forms make it: a saved party, or a one-off name for a deal settled the same
+ * day. The amount is positive; the sign comes from the type ([outstanding] only matters for an
+ * opening balance: true = money is owed, false = paid in advance).
+ */
+data class EntryDraft(
+    val partyId: String?,
+    val oneOffName: String?,
+    val type: RegisterEntryType,
+    val date: String,
+    val amountPaise: Long,
+    val settledToday: Boolean = false,
+    val note: String? = null,
+    val outstanding: Boolean = true
+)
+
+/** One line of the daily page: the entry with its party's name and book (null for a one-off name). */
+data class DailyEntry(val entry: RegisterEntryEntity, val name: String, val book: RegisterBook?, val partyType: PartyType?)
 
 /**
  * Customers, suppliers and their register entries. Every change is written to the audit log
  * (entity types "party" and "register_entry"), and entry changes return what an Undo needs.
- * Business rules come from [RegisterRules]; nothing here is ever blocked because of a balance.
+ * Business rules come from [RegisterRules] and [LinkRules]; nothing is ever blocked because of a balance.
  */
 class RegisterRepository(private val db: StaffDatabase, private val today: () -> String = { Dates.today() }) {
     private val dao get() = db.registerDao()
@@ -48,18 +71,33 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
     /** A party's entries in date order (then the order they were written). */
     fun observeEntries(partyId: String): Flow<List<RegisterEntryEntity>> = dao.observeEntriesFor(partyId)
 
+    /** Parties most recently written to, newest first. */
+    fun observeRecentPartyIds(): Flow<List<String>> = dao.observeRecentPartyIds()
+
+    /** A day of the daily page, in the order the entries were written (paper order). */
+    fun observeDay(date: String): Flow<List<DailyEntry>> =
+        combine(dao.observeEntriesOn(date), dao.observeAllParties()) { entries, parties ->
+            val byId = parties.associateBy { it.id }
+            entries.map { e ->
+                val p = e.partyId?.let { byId[it] }
+                DailyEntry(e, p?.name ?: e.oneOffName ?: "", p?.book, p?.type)
+            }
+        }
+
     // ----- parties -----
 
     /**
      * Adds a party, and its opening balance as an entry when [openingPaise] is above zero.
      * [openingOutstanding] = true means money is owed (to or by the shop); false = paid in advance.
+     * [linkTo] links the new party to that party of the other type (same person), when allowed.
      * Returns the new party's id, or null if the details are not valid.
      */
     suspend fun addParty(
         draft: PartyDraft,
         openingPaise: Long? = null,
         openingOutstanding: Boolean = true,
-        openingDate: String = today()
+        openingDate: String = today(),
+        linkTo: String? = null
     ): String? {
         val clean = draft.cleaned() ?: return null
         if (openingPaise != null && RegisterRules.entryError(
@@ -83,19 +121,22 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
                 dao.insertEntry(entry)
                 audit("register_entry", entry.id, "ADDED", null, describe(entry, clean.name), now)
             }
+            if (linkTo != null) linkInside(id, linkTo, now)
         }
         return id
     }
 
     /**
      * Saves edited details. Changing the book moves the party with its whole history. The type can
-     * only change while the party has nothing but an opening balance. Returns false if refused.
+     * only change while the party has nothing but an opening balance and is not linked. Returns false if refused.
      */
     suspend fun updateParty(id: String, draft: PartyDraft): Boolean {
         val clean = draft.cleaned() ?: return false
         return db.withTransaction {
             val current = dao.getParty(id) ?: return@withTransaction false
-            if (clean.type != current.type && !RegisterRules.canChangeType(dao.entryTypesFor(id))) {
+            if (clean.type != current.type &&
+                !RegisterRules.canChangeType(dao.entryTypesFor(id), linked = current.linkedPartyId != null)
+            ) {
                 return@withTransaction false
             }
             val now = System.currentTimeMillis()
@@ -111,8 +152,9 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
         }
     }
 
-    /** True when the party's type may still be changed (only an opening balance, or nothing, recorded). */
-    suspend fun canChangeType(id: String): Boolean = RegisterRules.canChangeType(dao.entryTypesFor(id))
+    /** True when the party's type may still be changed (only an opening balance, or nothing, recorded; not linked). */
+    suspend fun canChangeType(id: String): Boolean =
+        RegisterRules.canChangeType(dao.entryTypesFor(id), linked = dao.getParty(id)?.linkedPartyId != null)
 
     suspend fun setArchived(id: String, archived: Boolean) {
         db.withTransaction {
@@ -124,29 +166,142 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
         }
     }
 
-    suspend fun deletePreview(id: String): PartyDeletePreview =
-        PartyDeletePreview(entries = dao.entryTypesFor(id).size, balancePaise = dao.partyBalance(id))
+    suspend fun deletePreview(id: String): PartyDeletePreview {
+        val party = dao.getParty(id)
+        val linked = party?.linkedPartyId?.let { dao.getParty(it) }
+        return PartyDeletePreview(
+            entries = dao.entryTypesFor(id).size,
+            balancePaise = dao.partyBalance(id),
+            linkedName = linked?.name,
+            setOffs = dao.setOffPartnersOf(id).size
+        )
+    }
 
     /**
-     * Permanently removes a party and all its entries (the foreign key cascades). One audit line
-     * records who was deleted and their final balance. The caller saves a safety copy first.
+     * Permanently removes a party and all its entries (the foreign key cascades). A link to the
+     * other side is removed, and the other halves of its set-offs are deleted too, so the other
+     * side's balance never keeps half a set-off. One audit line records who was deleted and their
+     * final balance. The caller saves a safety copy first.
      */
     suspend fun deleteParty(id: String) {
         db.withTransaction {
             val party = dao.getParty(id) ?: return@withTransaction
+            val now = System.currentTimeMillis()
             val balance = dao.partyBalance(id)
             val entries = dao.entryTypesFor(id).size
-            audit(
-                "party", id, "DELETED", describe(party.toDraft()),
-                "final balance ${formatInr(balance)}, $entries entries", System.currentTimeMillis()
-            )
+            dao.setOffPartnersOf(id).forEach { other ->
+                dao.deleteEntry(other.id)
+                audit("register_entry", other.id, "DELETED", describe(other, null), "set-off partner of a deleted party", now)
+            }
+            if (party.linkedPartyId != null) {
+                dao.clearLinksTo(id, now)
+                audit("party", party.linkedPartyId, "UNLINKED", party.name, "linked party deleted", now)
+            }
+            audit("party", id, "DELETED", describe(party.toDraft()), "final balance ${formatInr(balance)}, $entries entries", now)
             dao.deleteParty(id)
         }
     }
 
+    // ----- linked parties (owner decision 20) -----
+
+    /** Links a customer and a supplier as the same person. Returns null when done, otherwise the reason. */
+    suspend fun linkParties(aId: String, bId: String): String? = db.withTransaction {
+        linkInside(aId, bId, System.currentTimeMillis())
+    }
+
+    /**
+     * Adds the other side for [partyId] (a supplier for a customer, or the other way round) with the
+     * same name, book and phone, and links the two. Returns the new party's id.
+     */
+    suspend fun addLinkedParty(partyId: String): String? {
+        val party = dao.getParty(partyId) ?: return null
+        if (party.linkedPartyId != null) return null
+        val otherType = if (party.type == PartyType.CUSTOMER) PartyType.SUPPLIER else PartyType.CUSTOMER
+        return addParty(PartyDraft(party.name, otherType, party.book, party.phone, null), linkTo = partyId)
+    }
+
+    /** Removes the link on both sides. Earlier set-offs stay in both histories, still paired. */
+    suspend fun unlinkParty(id: String) {
+        db.withTransaction {
+            val party = dao.getParty(id) ?: return@withTransaction
+            val otherId = party.linkedPartyId ?: return@withTransaction
+            val now = System.currentTimeMillis()
+            dao.updateParty(party.copy(linkedPartyId = null, updatedAt = now))
+            dao.getParty(otherId)?.let { dao.updateParty(it.copy(linkedPartyId = null, updatedAt = now)) }
+            audit("party", id, "UNLINKED", otherId, null, now)
+            audit("party", otherId, "UNLINKED", id, null, now)
+        }
+    }
+
+    private suspend fun linkInside(aId: String, bId: String, now: Long): String? {
+        val a = dao.getParty(aId) ?: return "Party not found"
+        val b = dao.getParty(bId) ?: return "Party not found"
+        LinkRules.linkError(a.toSummary(0), b.toSummary(0))?.let { return it }
+        if (a.linkedPartyId == b.id && b.linkedPartyId == a.id) return null
+        dao.updateParty(a.copy(linkedPartyId = b.id, updatedAt = now))
+        dao.updateParty(b.copy(linkedPartyId = a.id, updatedAt = now))
+        audit("party", a.id, "LINKED", null, "${b.name} (${b.type.name})", now)
+        audit("party", b.id, "LINKED", null, "${a.name} (${a.type.name})", now)
+        return null
+    }
+
+    // ----- set-off: one amount off both linked sides, as a pair of entries -----
+
+    /** Returns the two new entry ids (this side first), or null if not linked or not valid. */
+    suspend fun setOff(partyId: String, amountPaise: Long, date: String, note: String?): Pair<String, String>? =
+        db.withTransaction {
+            val party = dao.getParty(partyId) ?: return@withTransaction null
+            val other = party.linkedPartyId?.let { dao.getParty(it) } ?: return@withTransaction null
+            if (RegisterRules.basicError(amountPaise, date, today()) != null) return@withTransaction null
+            val now = System.currentTimeMillis()
+            val idA = UUID.randomUUID().toString()
+            val idB = UUID.randomUUID().toString()
+            val clean = note?.trim()?.ifEmpty { null }
+            val signed = RegisterRules.signedAmount(RegisterEntryType.SET_OFF, amountPaise)
+            val a = RegisterEntryEntity(idA, party.id, null, date, RegisterEntryType.SET_OFF, signed, false, clean, now, now, pairedEntryId = idB)
+            val b = RegisterEntryEntity(idB, other.id, null, date, RegisterEntryType.SET_OFF, signed, false, clean, now, now, pairedEntryId = idA)
+            dao.insertEntry(a)
+            dao.insertEntry(b)
+            audit("register_entry", idA, "ADDED", null, describe(a, party.name), now)
+            audit("register_entry", idB, "ADDED", null, describe(b, other.name), now)
+            idA to idB
+        }
+
+    /** Changes both halves of a set-off together. Returns both as they were (for Undo), or empty if refused. */
+    suspend fun updateSetOff(entryId: String, amountPaise: Long, date: String, note: String?): List<RegisterEntryEntity> =
+        db.withTransaction {
+            val first = dao.getEntry(entryId) ?: return@withTransaction emptyList()
+            if (first.type != RegisterEntryType.SET_OFF) return@withTransaction emptyList()
+            if (RegisterRules.basicError(amountPaise, date, today()) != null) return@withTransaction emptyList()
+            val pair = listOfNotNull(first, first.pairedEntryId?.let { dao.getEntry(it) })
+            val now = System.currentTimeMillis()
+            val signed = RegisterRules.signedAmount(RegisterEntryType.SET_OFF, amountPaise)
+            pair.forEach { old ->
+                val updated = old.copy(entryDate = date, signedAmountPaise = signed, note = note?.trim()?.ifEmpty { null }, updatedAt = now)
+                dao.updateEntry(updated)
+                audit("register_entry", old.id, "EDITED", describe(old, null), describe(updated, null), now)
+            }
+            pair
+        }
+
     // ----- entries -----
 
     /** Returns the new entry's id (so it can be undone), or null if the entry is not valid. */
+    suspend fun addEntry(draft: EntryDraft): String? = db.withTransaction {
+        val clean = draftChecked(draft) ?: return@withTransaction null
+        val now = System.currentTimeMillis()
+        val entry = RegisterEntryEntity(
+            id = UUID.randomUUID().toString(), partyId = clean.partyId, oneOffName = clean.oneOffName,
+            entryDate = clean.date, type = clean.type,
+            signedAmountPaise = RegisterRules.signedAmount(clean.type, clean.amountPaise, clean.outstanding),
+            settledToday = clean.settledToday, note = clean.note, createdAt = now, updatedAt = now
+        )
+        dao.insertEntry(entry)
+        audit("register_entry", entry.id, "ADDED", null, describe(entry, partyName(entry)), now)
+        entry.id
+    }
+
+    /** For a known party (party account): an everyday entry, not settled today. */
     suspend fun addEntry(
         partyId: String,
         type: RegisterEntryType,
@@ -154,21 +309,29 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
         amountPaise: Long,
         note: String?,
         outstanding: Boolean = true
-    ): String? = db.withTransaction {
-        val party = dao.getParty(partyId) ?: return@withTransaction null
-        if (RegisterRules.entryError(party.type, type, amountPaise, date, today()) != null) return@withTransaction null
+    ): String? = addEntry(EntryDraft(partyId, null, type, date, amountPaise, false, note, outstanding))
+
+    /**
+     * Saves an edited entry: party (or one-off name), type, amount, date, "settled today" and note
+     * may all change. Set-offs are edited with [updateSetOff]. Returns the entry as it was before
+     * (so it can be undone), or null if refused.
+     */
+    suspend fun updateEntry(id: String, draft: EntryDraft): RegisterEntryEntity? = db.withTransaction {
+        val old = dao.getEntry(id) ?: return@withTransaction null
+        if (old.type == RegisterEntryType.SET_OFF) return@withTransaction null
+        val clean = draftChecked(draft) ?: return@withTransaction null
         val now = System.currentTimeMillis()
-        val entry = RegisterEntryEntity(
-            id = UUID.randomUUID().toString(), partyId = partyId, entryDate = date, type = type,
-            signedAmountPaise = RegisterRules.signedAmount(type, amountPaise, outstanding),
-            note = note?.trim()?.ifEmpty { null }, createdAt = now, updatedAt = now
+        val updated = old.copy(
+            partyId = clean.partyId, oneOffName = clean.oneOffName, type = clean.type, entryDate = clean.date,
+            signedAmountPaise = RegisterRules.signedAmount(clean.type, clean.amountPaise, clean.outstanding),
+            settledToday = clean.settledToday, note = clean.note, updatedAt = now
         )
-        dao.insertEntry(entry)
-        audit("register_entry", entry.id, "ADDED", null, describe(entry, party.name), now)
-        entry.id
+        dao.updateEntry(updated)
+        audit("register_entry", id, "EDITED", describe(old, partyName(old)), describe(updated, partyName(updated)), now)
+        old
     }
 
-    /** Returns the entry as it was before (so it can be undone), or null if nothing changed. */
+    /** Edit keeping the entry's party and its "settled today" mark (when the new type allows it). */
     suspend fun updateEntry(
         id: String,
         type: RegisterEntryType,
@@ -176,53 +339,76 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
         amountPaise: Long,
         note: String?,
         outstanding: Boolean = true
-    ): RegisterEntryEntity? = db.withTransaction {
-        val old = dao.getEntry(id) ?: return@withTransaction null
-        val party = old.partyId?.let { dao.getParty(it) } ?: return@withTransaction null
-        if (RegisterRules.entryError(party.type, type, amountPaise, date, today()) != null) return@withTransaction null
-        val now = System.currentTimeMillis()
-        val updated = old.copy(
-            type = type, entryDate = date,
-            signedAmountPaise = RegisterRules.signedAmount(type, amountPaise, outstanding),
-            note = note?.trim()?.ifEmpty { null }, updatedAt = now
+    ): RegisterEntryEntity? {
+        val old = dao.getEntry(id) ?: return null
+        return updateEntry(
+            id, EntryDraft(old.partyId, old.oneOffName, type, date, amountPaise, old.settledToday && type.canBeSettledToday, note, outstanding)
         )
-        dao.updateEntry(updated)
-        audit("register_entry", id, "EDITED", describe(old, party.name), describe(updated, party.name), now)
-        old
     }
 
     /** Undo of an edit: puts the entry back exactly as it was. */
-    suspend fun revertEntry(previous: RegisterEntryEntity) {
+    suspend fun revertEntry(previous: RegisterEntryEntity) = revertEntries(listOf(previous))
+
+    /** Undo of an edit (both halves for a set-off). */
+    suspend fun revertEntries(previous: List<RegisterEntryEntity>) {
         db.withTransaction {
-            val current = dao.getEntry(previous.id) ?: return@withTransaction
             val now = System.currentTimeMillis()
-            dao.updateEntry(previous.copy(updatedAt = now))
-            audit("register_entry", previous.id, "REVERTED", describe(current, null), describe(previous, null), now)
+            previous.forEach { p ->
+                val current = dao.getEntry(p.id) ?: return@forEach
+                dao.updateEntry(p.copy(updatedAt = now))
+                audit("register_entry", p.id, "REVERTED", describe(current, null), describe(p, null), now)
+            }
         }
     }
 
-    /** Returns the deleted entry (so it can be restored), or null if nothing was deleted. */
-    suspend fun deleteEntry(id: String): RegisterEntryEntity? = db.withTransaction {
-        val old = dao.getEntry(id) ?: return@withTransaction null
-        val name = old.partyId?.let { dao.getParty(it)?.name } ?: old.oneOffName
-        dao.deleteEntry(id)
-        audit("register_entry", id, "DELETED", describe(old, name), null, System.currentTimeMillis())
-        old
+    /**
+     * Deletes an entry; for a set-off, both halves. Returns what was deleted (so it can be
+     * restored), or an empty list if nothing was deleted.
+     */
+    suspend fun deleteEntry(id: String): List<RegisterEntryEntity> = db.withTransaction {
+        val old = dao.getEntry(id) ?: return@withTransaction emptyList()
+        val all = listOfNotNull(old, old.pairedEntryId?.let { dao.getEntry(it) })
+        val now = System.currentTimeMillis()
+        all.forEach { e ->
+            val name = partyName(e)
+            dao.deleteEntry(e.id)
+            audit("register_entry", e.id, "DELETED", describe(e, name), null, now)
+        }
+        all
     }
 
-    /** Undo of a delete: puts the exact entry back, unless it exists already or its party is gone. */
-    suspend fun restoreEntry(entry: RegisterEntryEntity) {
+    /** Undo of a delete. */
+    suspend fun restoreEntry(entry: RegisterEntryEntity) = restoreEntries(listOf(entry))
+
+    /**
+     * Undo of a delete: puts the exact entries back. Nothing is restored if any of them exists
+     * already or any party is gone, so a set-off never comes back as half a pair.
+     */
+    suspend fun restoreEntries(entries: List<RegisterEntryEntity>) {
+        if (entries.isEmpty()) return
         db.withTransaction {
-            if (dao.getEntry(entry.id) != null) return@withTransaction
-            val partyId = entry.partyId
-            if (partyId != null && dao.getParty(partyId) == null) return@withTransaction
+            if (entries.any { dao.getEntry(it.id) != null }) return@withTransaction
+            if (entries.any { e -> e.partyId != null && dao.getParty(e.partyId) == null }) return@withTransaction
             val now = System.currentTimeMillis()
-            dao.insertEntry(entry.copy(updatedAt = now))
-            audit("register_entry", entry.id, "RESTORED", null, describe(entry, null), now)
+            entries.forEach { e ->
+                dao.insertEntry(e.copy(updatedAt = now))
+                audit("register_entry", e.id, "RESTORED", null, describe(e, null), now)
+            }
         }
     }
 
     // ----- helpers -----
+
+    /** The draft with a cleaned name and note, or null if it breaks a rule or its party is missing. */
+    private suspend fun draftChecked(d: EntryDraft): EntryDraft? {
+        val party = d.partyId?.let { dao.getParty(it) ?: return null }
+        val oneOff = if (party != null) null else d.oneOffName?.trim()?.replace(Regex("\\s+"), " ")?.ifEmpty { null }
+        val error = RegisterRules.draftError(party?.type, oneOff, d.type, d.amountPaise, d.date, today(), d.settledToday)
+        if (error != null) return null
+        return d.copy(oneOffName = oneOff, note = d.note?.trim()?.ifEmpty { null })
+    }
+
+    private suspend fun partyName(e: RegisterEntryEntity): String? = e.partyId?.let { dao.getParty(it)?.name } ?: e.oneOffName
 
     private fun PartyDraft.cleaned(): PartyDraft? {
         val n = name.trim().replace(Regex("\\s+"), " ")
@@ -233,7 +419,7 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
     private fun PartyEntity.toDraft() = PartyDraft(name, type, book, phone, note)
 
     private fun PartyEntity.toSummary(balance: Long) =
-        PartySummary(id, name, type, book, phone, note, isArchived, balance)
+        PartySummary(id, name, type, book, phone, note, isArchived, balance, linkedPartyId)
 
     private fun describe(d: PartyDraft): String =
         "${d.name} ${d.type.name} ${d.book.name}" + (d.phone?.let { " phone=$it" } ?: "") + (d.note?.let { " note=$it" } ?: "")
@@ -242,7 +428,8 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
         "${e.type.name} ${e.entryDate} ${formatInr(e.signedAmountPaise)}" +
             (if (e.settledToday) " settled-today" else "") +
             (e.note?.let { " note=$it" } ?: "") +
-            " party=${partyName ?: e.oneOffName ?: e.partyId}"
+            " party=${partyName ?: e.oneOffName ?: e.partyId}" +
+            (e.pairedEntryId?.let { " pair=$it" } ?: "")
 
     private suspend fun audit(type: String, id: String, action: String, before: String?, after: String?, now: Long) {
         db.auditDao().insert(

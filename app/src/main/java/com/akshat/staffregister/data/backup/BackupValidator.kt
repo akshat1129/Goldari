@@ -69,6 +69,33 @@ object BackupValidator {
         if (entries.any { !signMatches(it.type, it.signedAmountPaise) }) {
             errors += "a register entry amount does not match its type"
         }
+        errors += linkErrors(s)
+        return errors
+    }
+
+    /** Linked parties (one customer, one supplier, both ways) and set-off pairs (phase R2). */
+    private fun linkErrors(s: BackupSnapshot): List<String> {
+        val errors = mutableListOf<String>()
+        val parties = s.parties.associateBy { it.id }
+        val linksOk = s.parties.all { p ->
+            val other = p.linkedPartyId?.let { parties[it] } ?: return@all p.linkedPartyId == null
+            other.linkedPartyId == p.id && other.type != p.type
+        }
+        if (!linksOk) errors += "a party link does not join a customer and a supplier both ways"
+
+        val entries = s.registerEntries.associateBy { it.id }
+        val pairsOk = s.registerEntries.all { e ->
+            val isSetOff = e.type == RegisterEntryType.SET_OFF
+            val partner = e.pairedEntryId?.let { entries[it] }
+            when {
+                !isSetOff -> e.pairedEntryId == null
+                partner == null -> false
+                else -> partner.type == RegisterEntryType.SET_OFF && partner.pairedEntryId == e.id &&
+                    partner.partyId != null && e.partyId != null && partner.partyId != e.partyId &&
+                    partner.signedAmountPaise == e.signedAmountPaise && partner.entryDate == e.entryDate
+            }
+        }
+        if (!pairsOk) errors += "a set-off is not a matching pair across two parties"
         return errors
     }
 
