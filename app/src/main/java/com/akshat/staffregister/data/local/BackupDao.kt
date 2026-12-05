@@ -16,6 +16,8 @@ interface BackupDao {
     @Query("SELECT * FROM register_entries") suspend fun registerEntries(): List<RegisterEntryEntity>
     @Query("SELECT * FROM item_categories") suspend fun itemCategories(): List<ItemCategoryEntity>
     @Query("SELECT * FROM items") suspend fun items(): List<ItemEntity>
+    @Query("SELECT * FROM bills") suspend fun bills(): List<BillEntity>
+    @Query("SELECT * FROM bill_lines") suspend fun billLines(): List<BillLineEntity>
 
     @Insert suspend fun insertEmployees(rows: List<EmployeeEntity>)
     @Insert suspend fun insertWageRates(rows: List<WageRateEntity>)
@@ -26,6 +28,8 @@ interface BackupDao {
     @Insert suspend fun insertRegisterEntries(rows: List<RegisterEntryEntity>)
     @Insert suspend fun insertItemCategories(rows: List<ItemCategoryEntity>)
     @Insert suspend fun insertItems(rows: List<ItemEntity>)
+    @Insert suspend fun insertBills(rows: List<BillEntity>)
+    @Insert suspend fun insertBillLines(rows: List<BillLineEntity>)
 
     @Query("DELETE FROM audit_log") suspend fun clearAudit()
     /** Clears the audit log except rows about the given entity types (used by a version 1 restore). */
@@ -39,9 +43,13 @@ interface BackupDao {
     @Query("DELETE FROM parties") suspend fun clearParties()
     @Query("DELETE FROM items") suspend fun clearItems()
     @Query("DELETE FROM item_categories") suspend fun clearItemCategories()
+    @Query("DELETE FROM bill_lines") suspend fun clearBillLines()
+    @Query("DELETE FROM bills") suspend fun clearBills()
+    @Query("UPDATE bills SET partyId = :partyId WHERE id = :billId") suspend fun setBillParty(billId: String, partyId: String)
 
     @Query("SELECT COUNT(*) FROM employees") suspend fun employeeCount(): Int
     @Query("SELECT COUNT(*) FROM items") suspend fun itemCount(): Int
+    @Query("SELECT COUNT(*) FROM bills") suspend fun billCount(): Int
     @Query("SELECT COUNT(*) FROM attendance WHERE employeeId = :employeeId")
     suspend fun attendanceCount(employeeId: String): Int
     /** Manual payments and advances (wage credits are not counted). */

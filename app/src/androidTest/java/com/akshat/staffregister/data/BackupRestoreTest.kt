@@ -13,7 +13,14 @@ import com.akshat.staffregister.data.local.ItemEntity
 import com.akshat.staffregister.data.local.PartyEntity
 import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.local.StaffDatabase
+import com.akshat.staffregister.data.repository.BillRepository
+import com.akshat.staffregister.data.repository.SavedBill
+import com.akshat.staffregister.domain.BillCustomer
+import com.akshat.staffregister.domain.Cart
+import com.akshat.staffregister.domain.CartLine
+import com.akshat.staffregister.domain.model.BillStatus
 import com.akshat.staffregister.domain.model.PartyType
+import com.akshat.staffregister.domain.model.PaymentMode
 import com.akshat.staffregister.domain.model.PricingUnit
 import com.akshat.staffregister.domain.model.RegisterBook
 import com.akshat.staffregister.domain.model.RegisterEntryType
@@ -161,12 +168,69 @@ class BackupRestoreTest {
         assertEquals(listOf(party), dao.parties())
     }
 
+    private val riceLine = CartLine("i1", "Rice (loose)", PricingUnit.KG, null, 4_800, 2_500, 12_000)
+
+    /** The phone also holds a bill for Sharma Stores (Phase B2). */
+    private fun seedBill(): SavedBill = runBlocking {
+        BillRepository(db).generate(Cart(BillCustomer.Party("p1", "Sharma Stores"), listOf(riceLine)), PaymentMode.CASH, "2026-12-05")!!
+    }
+
+    @Test fun version3RestoreKeepsTheBillsAndTheirPartyLink() = runBlocking {
+        seedPhone()
+        seedItems()
+        val bill = seedBill()
+        val snapshot = attendanceSnapshot(version = 3).copy(parties = listOf(party), itemCategories = listOf(category), items = listOf(rice))
+        val summary = repo.restore(snapshot)
+
+        val dao = db.backupDao()
+        assertTrue(summary.billsKept)
+        assertEquals(listOf(bill.id), dao.bills().map { it.id })
+        assertEquals("p1", dao.bills().single().partyId)
+        assertEquals(1, dao.billLines().size)
+        assertEquals(1, dao.audit().count { it.entityType == "bill" })
+        // The register was replaced and the item list too, from the file.
+        assertEquals(listOf(party), dao.parties())
+        assertEquals(listOf(rice), dao.items())
+    }
+
+    @Test fun version3RestoreWithoutTheBillsPartyKeepsTheNameOnly() = runBlocking {
+        seedPhone()
+        seedItems()
+        seedBill()
+        repo.restore(attendanceSnapshot(version = 3))
+        val bill = db.backupDao().bills().single()
+        assertEquals(null, bill.partyId)
+        assertEquals("Sharma Stores", bill.customerName)
+    }
+
+    @Test fun version4BackupAndRestoreCarriesTheBills() = runBlocking {
+        seedPhone()
+        seedItems()
+        val bills = BillRepository(db)
+        seedBill()
+        val second = bills.generate(Cart(lines = listOf(riceLine)), PaymentMode.UPI, "2026-12-05")!!
+        bills.cancel(second.id)
+        val text = com.akshat.staffregister.data.backup.BackupCodec.encode(repo.createSnapshot())
+
+        // A bill made after the backup is gone again after restoring it.
+        bills.generate(Cart(lines = listOf(riceLine)), PaymentMode.CASH, "2026-12-06")!!
+        val summary = repo.restore(repo.parseAndValidate(text))
+
+        val dao = db.backupDao()
+        assertFalse(summary.billsKept)
+        assertEquals(2, summary.bills)
+        assertEquals(listOf(1, 2), dao.bills().map { it.billNumber }.sorted())
+        assertEquals(BillStatus.CANCELLED, dao.bills().single { it.billNumber == 2 }.status)
+        assertEquals(2, dao.billLines().size)
+        assertEquals(3, bills.generate(Cart(lines = listOf(riceLine)), PaymentMode.CASH, "2026-12-06")!!.number)
+    }
+
     @Test fun snapshotOfThePhoneIncludesTheRegister() = runBlocking {
         seedPhone()
         val snapshot = repo.createSnapshot()
         assertEquals(listOf(party), snapshot.parties)
         assertEquals(listOf(entry), snapshot.registerEntries)
-        assertEquals(3, snapshot.formatVersion)
+        assertEquals(com.akshat.staffregister.data.backup.BackupCodec.FORMAT_VERSION, snapshot.formatVersion)
     }
 
     /** Phase R2: a linked customer and supplier with a set-off go through a backup and restore intact. */

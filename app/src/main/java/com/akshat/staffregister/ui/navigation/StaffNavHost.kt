@@ -35,6 +35,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.akshat.staffregister.ui.attendance.AttendanceScreen
+import com.akshat.staffregister.ui.billing.BillScreen
 import com.akshat.staffregister.ui.billing.BillingScreen
 import com.akshat.staffregister.ui.billing.ItemsScreen
 import com.akshat.staffregister.ui.common.LateralTopBar
@@ -63,7 +64,9 @@ object Routes {
     const val PARTY = "party/{partyId}"
     const val ARCHIVED_PARTIES = "parties/archived"
     const val ITEMS = "billing/items"
+    const val BILL = "billing/bill/{billId}"
     fun party(partyId: String) = "party/$partyId"
+    fun bill(billId: String) = "billing/bill/$billId"
     fun account(employeeId: String) = "account/$employeeId"
 }
 
@@ -246,6 +249,7 @@ fun StaffNavHost(showPermissionPrompt: Boolean = true) {
                     BillingScreen(
                         onOpenSettings = openSettings,
                         onOpenItems = { nav.navigate(Routes.ITEMS) },
+                        onOpenBill = { nav.navigate(Routes.bill(it)) },
                         bottomBar = bottomBar
                     )
                 }
@@ -284,6 +288,13 @@ fun StaffNavHost(showPermissionPrompt: Boolean = true) {
             }
             composable(Routes.ITEMS) {
                 PinGate("Billing") { ItemsScreen(onBack = { nav.popBackStack() }) }
+            }
+            composable(
+                route = Routes.BILL,
+                arguments = listOf(navArgument("billId") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val id = backStackEntry.arguments?.getString("billId")
+                if (id != null) PinGate("Billing") { BillScreen(billId = id, onBack = { nav.popBackStack() }) }
             }
             composable(Routes.SETTINGS) {
                 SettingsScreen(

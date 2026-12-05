@@ -24,7 +24,7 @@ class StaffApp : Application() {
 
     /** After any change to the records, a Drive backup runs once things settle (scope 12.1). */
     private fun watchForChanges() {
-        val tables = arrayOf("employees", "wage_rates", "attendance", "ledger_transactions", "parties", "register_entries", "item_categories", "items")
+        val tables = arrayOf("employees", "wage_rates", "attendance", "ledger_transactions", "parties", "register_entries", "item_categories", "items", "bills", "bill_lines")
         appScope.launch {
             container.database.invalidationTracker.createFlow(*tables, emitInitialState = false).collect {
                 if (container.driveSettings.enabled) DriveScheduler.afterChange(this@StaffApp)

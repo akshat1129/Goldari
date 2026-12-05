@@ -38,3 +38,10 @@ fun paiseToInput(paise: Long): String {
     val rem = paise % 100
     return if (rem == 0L) "$rupees" else "$rupees.${rem.toString().padStart(2, '0')}"
 }
+
+/** Paise as INR always with two decimals, as printed on a bill: 115000 -> "₹1,150.00", -1000 -> "-₹10.00". */
+fun formatInrExact(paise: Long): String {
+    val absPaise = abs(paise)
+    val text = "₹" + groupIndian((absPaise / 100).toString()) + "." + (absPaise % 100).toString().padStart(2, '0')
+    return if (paise < 0) "-$text" else text
+}

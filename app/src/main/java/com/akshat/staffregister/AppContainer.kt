@@ -7,6 +7,8 @@ import com.akshat.staffregister.data.backup.DriveBackupManager
 import com.akshat.staffregister.data.backup.DriveSettings
 import com.akshat.staffregister.data.local.StaffDatabase
 import com.akshat.staffregister.data.repository.AttendanceRepository
+import com.akshat.staffregister.data.billing.CartStore
+import com.akshat.staffregister.data.repository.BillRepository
 import com.akshat.staffregister.data.repository.CatalogueRepository
 import com.akshat.staffregister.data.repository.EmployeeRepository
 import com.akshat.staffregister.data.repository.LedgerRepository
@@ -28,6 +30,8 @@ class AppContainer(context: Context) {
     val ledgerRepository = LedgerRepository(database)
     val registerRepository = RegisterRepository(database)
     val catalogueRepository = CatalogueRepository(database)
+    val billRepository = BillRepository(database)
+    val cartStore = CartStore(context)
     val reminderSettings = ReminderSettings(context)
     val backupSettings = BackupSettings(context)
     val backupRepository = BackupRepository(database, backupSettings, File(context.filesDir, "backups"))

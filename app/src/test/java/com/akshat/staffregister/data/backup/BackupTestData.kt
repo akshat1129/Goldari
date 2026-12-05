@@ -2,6 +2,8 @@ package com.akshat.staffregister.data.backup
 
 import com.akshat.staffregister.data.local.AttendanceEntity
 import com.akshat.staffregister.data.local.AuditLogEntity
+import com.akshat.staffregister.data.local.BillEntity
+import com.akshat.staffregister.data.local.BillLineEntity
 import com.akshat.staffregister.data.local.EmployeeEntity
 import com.akshat.staffregister.data.local.ItemCategoryEntity
 import com.akshat.staffregister.data.local.ItemEntity
@@ -10,8 +12,10 @@ import com.akshat.staffregister.data.local.PartyEntity
 import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.local.WageRateEntity
 import com.akshat.staffregister.domain.model.AttendanceStatus
+import com.akshat.staffregister.domain.model.BillStatus
 import com.akshat.staffregister.domain.model.LedgerType
 import com.akshat.staffregister.domain.model.PartyType
+import com.akshat.staffregister.domain.model.PaymentMode
 import com.akshat.staffregister.domain.model.PricingUnit
 import com.akshat.staffregister.domain.model.RegisterBook
 import com.akshat.staffregister.domain.model.RegisterEntryType
@@ -62,4 +66,29 @@ fun sampleSnapshotWithCatalogue(): BackupSnapshot {
         ItemEntity("i4", "Matchbox", null, PricingUnit.PIECE, null, 200, false, 36L, 37L)
     )
     return sampleSnapshotWithRegister().copy(itemCategories = listOf(grains, oil), items = items)
+}
+
+/**
+ * The catalogue sample plus two bills: #1, a walk-in cash bill of loose rice and a bag of rice
+ * with a ₹10 discount; #2, a cancelled UPI bill for Sharma Stores whose item was since deleted.
+ */
+fun sampleSnapshotWithBills(): BackupSnapshot {
+    val bills = listOf(
+        BillEntity(
+            "b1", 1, "2026-12-05", 40L, 40L, null, null,
+            subtotalPaise = 127_000, discountPaise = 1_000, roundOffPaise = 0, totalPaise = 126_000,
+            paidPaise = 126_000, paidMode = PaymentMode.CASH
+        ),
+        BillEntity(
+            "b2", 2, "2026-12-05", 41L, 42L, "p1", "Sharma Stores",
+            subtotalPaise = 750, discountPaise = 0, roundOffPaise = 50, totalPaise = 800,
+            paidPaise = 800, paidMode = PaymentMode.UPI, status = BillStatus.CANCELLED
+        )
+    )
+    val lines = listOf(
+        BillLineEntity("l1", "b1", 1, "i1", "Rice (loose)", PricingUnit.KG, null, 2_500, 4_800, 12_000),
+        BillLineEntity("l2", "b1", 2, "i2", "Rice 25 kg bag", PricingUnit.PACK, "bag", 1_000, 115_000, 115_000),
+        BillLineEntity("l3", "b2", 1, null, "Candle", PricingUnit.PIECE, null, 3_000, 250, 750)
+    )
+    return sampleSnapshotWithCatalogue().copy(bills = bills, billLines = lines)
 }

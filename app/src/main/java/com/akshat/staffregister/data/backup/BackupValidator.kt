@@ -45,6 +45,7 @@ object BackupValidator {
         }
         errors += registerErrors(s)
         errors += catalogueErrors(s)
+        errors += billErrors(s)
         return errors
     }
 
@@ -122,6 +123,39 @@ object BackupValidator {
         if (s.items.any { it.pricingUnit.needsPackLabel == it.packLabel.isNullOrBlank() }) {
             errors += "an item's pack label does not match how it is priced"
         }
+        return errors
+    }
+
+    /** Checks for bills (backup format 4). Older files have none, so pass. */
+    private fun billErrors(s: BackupSnapshot): List<String> {
+        val errors = mutableListOf<String>()
+        val bills = s.bills
+        val billIds = bills.map { it.id }.toSet()
+        if (billIds.size != bills.size) errors += "duplicate bill ids"
+        if (bills.map { it.billNumber }.toSet().size != bills.size) errors += "two bills with the same number"
+        if (bills.any { it.billNumber < 1 }) errors += "a bill has no number"
+        if (bills.any { !DATE.matches(it.billDate) }) errors += "a bill has an invalid date"
+        val partyIds = s.parties.map { it.id }.toSet()
+        if (bills.any { it.partyId != null && it.partyId !in partyIds }) errors += "a bill points to a missing party"
+        if (bills.any { it.discountPaise < 0 || it.totalPaise <= 0 || it.paidPaise < 0 || it.creditPaise < 0 }) {
+            errors += "a bill has a negative or zero amount"
+        }
+        if (bills.any { it.totalPaise != it.subtotalPaise - it.discountPaise + it.roundOffPaise }) {
+            errors += "a bill's total does not add up"
+        }
+        if (bills.any { it.paidPaise + it.creditPaise != it.totalPaise }) errors += "a bill's payment does not match its total"
+        if (bills.any { (it.paidPaise > 0) != (it.paidMode != null) }) errors += "a bill's payment mode is missing"
+
+        val lines = s.billLines
+        if (lines.map { it.id }.toSet().size != lines.size) errors += "duplicate bill line ids"
+        if (lines.any { it.billId !in billIds }) errors += "a bill line points to a missing bill"
+        val itemIds = s.items.map { it.id }.toSet()
+        if (lines.any { it.itemId != null && it.itemId !in itemIds }) errors += "a bill line points to a missing item"
+        if (lines.any { it.itemName.isBlank() || it.quantityMilli <= 0 || it.ratePaise <= 0 || it.amountPaise <= 0 }) {
+            errors += "a bill line has no name, quantity or amount"
+        }
+        val sums = lines.groupBy { it.billId }.mapValues { (_, l) -> l.sumOf { it.amountPaise } }
+        if (bills.any { (sums[it.id] ?: 0L) != it.subtotalPaise }) errors += "a bill's lines do not add up to its subtotal"
         return errors
     }
 

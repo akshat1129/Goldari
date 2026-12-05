@@ -5,8 +5,10 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.akshat.staffregister.domain.model.AttendanceStatus
+import com.akshat.staffregister.domain.model.BillStatus
 import com.akshat.staffregister.domain.model.LedgerType
 import com.akshat.staffregister.domain.model.PartyType
+import com.akshat.staffregister.domain.model.PaymentMode
 import com.akshat.staffregister.domain.model.PricingUnit
 import com.akshat.staffregister.domain.model.RegisterBook
 import com.akshat.staffregister.domain.model.RegisterEntryType
@@ -187,4 +189,68 @@ data class ItemEntity(
     val isArchived: Boolean = false,
     val createdAt: Long,
     val updatedAt: Long
+)
+
+// ----- Billing lateral: bills (database version 5) -----
+
+/**
+ * One generated bill. Bills are never edited: a wrong one is cancelled ([status]) and kept. The
+ * totals are a copy of what was printed. [customerName] is copied too (null for a walk-in), so a
+ * renamed or deleted party never changes an old bill; [partyId] only links a saved party.
+ * [creditPaise] and [creditBook] stay empty until credit bills arrive in Phase B4; [imagePath] is
+ * filled from Phase B3.
+ */
+@Entity(
+    tableName = "bills",
+    foreignKeys = [ForeignKey(
+        entity = PartyEntity::class,
+        parentColumns = ["id"], childColumns = ["partyId"],
+        onDelete = ForeignKey.SET_NULL
+    )],
+    indices = [Index(value = ["billNumber"], unique = true), Index(value = ["billDate"]), Index(value = ["partyId"])]
+)
+data class BillEntity(
+    @PrimaryKey val id: String,
+    val billNumber: Int,
+    val billDate: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val partyId: String? = null,
+    val customerName: String? = null,
+    val subtotalPaise: Long,
+    val discountPaise: Long,
+    val roundOffPaise: Long,
+    val totalPaise: Long,
+    val paidPaise: Long,
+    val paidMode: PaymentMode? = null,
+    val creditPaise: Long = 0,
+    val creditBook: RegisterBook? = null,
+    val status: BillStatus = BillStatus.ACTIVE,
+    val imagePath: String? = null
+)
+
+/**
+ * One line of a bill. The item's name, unit and rate are copied in, so a later price or name
+ * change never alters an old bill. Quantity is in thousandths: grams or ml for loose items,
+ * 1000 per piece or pack.
+ */
+@Entity(
+    tableName = "bill_lines",
+    foreignKeys = [
+        ForeignKey(entity = BillEntity::class, parentColumns = ["id"], childColumns = ["billId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = ItemEntity::class, parentColumns = ["id"], childColumns = ["itemId"], onDelete = ForeignKey.SET_NULL)
+    ],
+    indices = [Index(value = ["billId"]), Index(value = ["itemId"])]
+)
+data class BillLineEntity(
+    @PrimaryKey val id: String,
+    val billId: String,
+    val lineNo: Int,
+    val itemId: String? = null,
+    val itemName: String,
+    val pricingUnit: PricingUnit,
+    val packLabel: String? = null,
+    val quantityMilli: Long,
+    val ratePaise: Long,
+    val amountPaise: Long
 )

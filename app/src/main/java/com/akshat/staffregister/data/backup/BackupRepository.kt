@@ -28,7 +28,9 @@ class BackupRepository(
             parties = dao.parties(),
             registerEntries = dao.registerEntries(),
             itemCategories = dao.itemCategories(),
-            items = dao.items()
+            items = dao.items(),
+            bills = dao.bills(),
+            billLines = dao.billLines()
         )
     }
 
@@ -76,19 +78,29 @@ class BackupRepository(
      *
      * A version 1 file holds attendance data only: restoring it replaces the attendance tables and
      * leaves the register (parties, entries and their audit rows) exactly as it is. In the same way,
-     * a file older than format 3 has no item list, so the phone's items and categories are kept.
+     * a file older than format 3 has no item list, so the phone's items and categories are kept,
+     * and a file older than format 4 has no bills, so the phone's bills are kept.
      */
     suspend fun restore(snapshot: BackupSnapshot): RestoreSummary {
         runCatching { saveSafetyCopy() }
         val warnings = BackupValidator.wageLinkMismatches(snapshot)
         val attendanceOnly = snapshot.isAttendanceOnly
         val keepCatalogue = !snapshot.hasCatalogue
+        val keepBills = !snapshot.hasBills
         // Audit rows of the parts this file does not hold stay with those parts.
         val keptAuditTypes = (if (attendanceOnly) REGISTER_AUDIT_TYPES else emptyList()) +
-            (if (keepCatalogue) CATALOGUE_AUDIT_TYPES else emptyList())
+            (if (keepCatalogue) CATALOGUE_AUDIT_TYPES else emptyList()) +
+            (if (keepBills) BILL_AUDIT_TYPES else emptyList())
         db.withTransaction {
             val dao = db.backupDao()
             if (keptAuditTypes.isEmpty()) dao.clearAudit() else dao.clearAuditExcept(keptAuditTypes)
+            // Kept bills lose their party link when the parties are replaced; it is put back below
+            // for every party the file still holds. The bill's own copy of the name never changes.
+            val keptPartyLinks = if (keepBills) dao.bills().mapNotNull { b -> b.partyId?.let { b.id to it } } else emptyList()
+            if (!keepBills) {
+                dao.clearBillLines()
+                dao.clearBills()
+            }
             if (!attendanceOnly) {
                 dao.clearRegisterEntries()
                 dao.clearParties()
@@ -120,18 +132,26 @@ class BackupRepository(
                 dao.insertItemCategories(snapshot.itemCategories)
                 dao.insertItems(snapshot.items)
             }
+            if (!keepBills) {
+                dao.insertBills(snapshot.bills)
+                dao.insertBillLines(snapshot.billLines)
+            } else if (!attendanceOnly) {
+                val restoredParties = snapshot.parties.map { it.id }.toSet()
+                keptPartyLinks.filter { it.second in restoredParties }.forEach { (bill, party) -> dao.setBillParty(bill, party) }
+            }
             val registerPart = if (attendanceOnly) {
                 "register kept (version 1 file)"
             } else {
                 "${snapshot.parties.size} parties, ${snapshot.registerEntries.size} register entries"
             }
             val cataloguePart = if (keepCatalogue) "item list kept" else "${snapshot.items.size} items"
+            val billPart = if (keepBills) "bills kept" else "${snapshot.bills.size} bills"
             db.auditDao().insert(
                 AuditLogEntity(
                     entityType = "backup", entityId = "restore", action = "RESTORED",
                     afterValue = "backup created ${snapshot.createdAt}: ${snapshot.employees.size} employees, " +
                         "${snapshot.attendance.size} attendance days, ${snapshot.ledger.size} ledger entries, " +
-                        "$registerPart, $cataloguePart",
+                        "$registerPart, $cataloguePart, $billPart",
                     changedAt = System.currentTimeMillis()
                 )
             )
@@ -145,7 +165,9 @@ class BackupRepository(
             registerEntries = snapshot.registerEntries.size,
             attendanceOnly = attendanceOnly,
             items = snapshot.items.size,
-            catalogueKept = keepCatalogue
+            catalogueKept = keepCatalogue,
+            bills = snapshot.bills.size,
+            billsKept = keepBills
         )
     }
 
@@ -155,5 +177,8 @@ class BackupRepository(
 
         /** Audit entity types written by the item list (kept by a restore of a file older than format 3). */
         val CATALOGUE_AUDIT_TYPES = listOf("item", "item_category")
+
+        /** Audit entity type written by bills (kept by a restore of a file older than format 4). */
+        val BILL_AUDIT_TYPES = listOf("bill")
     }
 }

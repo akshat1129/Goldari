@@ -1,0 +1,384 @@
+package com.akshat.staffregister.ui.billing
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.akshat.staffregister.core.formatInr
+import com.akshat.staffregister.core.formatInrExact
+import com.akshat.staffregister.data.repository.SavedBill
+import com.akshat.staffregister.domain.BillCustomer
+import com.akshat.staffregister.domain.BillLabels
+import com.akshat.staffregister.domain.CartError
+import com.akshat.staffregister.domain.CartLine
+import com.akshat.staffregister.domain.CatalogueItem
+import com.akshat.staffregister.domain.CatalogueRules
+import com.akshat.staffregister.domain.CategoryFilter
+import com.akshat.staffregister.ui.common.rememberOriginTracker
+
+private sealed interface NewBillDialog {
+    val origin: Offset?
+    data class Line(val target: LineTarget, override val origin: Offset?) : NewBillDialog
+    data class Customer(override val origin: Offset?) : NewBillDialog
+    data class Discount(override val origin: Offset?) : NewBillDialog
+    data class Payment(override val origin: Offset?) : NewBillDialog
+}
+
+private fun CartError.message(): String = when (this) {
+    CartError.EMPTY -> "Add an item first"
+    CartError.NAME_MISSING -> "Type the customer's name"
+    CartError.DISCOUNT_TOO_LARGE -> "The discount is more than the bill"
+    CartError.TOTAL_ZERO -> "The total comes to ₹0"
+}
+
+private fun BillCustomer.label(): String = BillLabels.customerName(this) ?: "Walk-in"
+
+/**
+ * The New bill tab (scope 9.1): the customer, the item search with category chips, the cart and
+ * its totals, and Generate bill.
+ */
+@Composable
+fun NewBillTab(
+    vm: NewBillViewModel,
+    showMessage: (String, String?, (() -> Unit)?) -> Unit,
+    onOpenBill: (String) -> Unit,
+    onOpenItems: () -> Unit
+) {
+    val state by vm.uiState.collectAsStateWithLifecycle()
+    val cs = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
+    var dialog by remember { mutableStateOf<NewBillDialog?>(null) }
+    val cart = state.cart
+
+    fun removeLine(index: Int) {
+        val line = vm.removeLine(index) ?: return
+        showMessage("${line.itemName} removed", "Undo") { vm.reinsertLine(index, line) }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            item(key = "customer") {
+                val tracker = rememberOriginTracker()
+                Surface(
+                    onClick = { tracker.mark(); dialog = NewBillDialog.Customer(tracker.windowCenter) },
+                    shape = MaterialTheme.shapes.large,
+                    color = cs.surfaceContainer,
+                    border = BorderStroke(1.dp, cs.outlineVariant),
+                    modifier = tracker.modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+                ) {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Person, contentDescription = null, tint = cs.onSurfaceVariant)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Customer", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                            Text(cart.customer.label(), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text("Change", color = cs.primary, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+            item(key = "search") {
+                OutlinedTextField(
+                    value = state.query,
+                    onValueChange = vm::setQuery,
+                    placeholder = { Text("Add item: search") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (state.query.isNotEmpty()) {
+                            IconButton(onClick = { vm.setQuery("") }) { Icon(Icons.Default.Clear, contentDescription = "Clear search") }
+                        }
+                    },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.extraLarge,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+            if (state.categories.isNotEmpty()) {
+                item(key = "chips") {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // Tapping the chosen chip again goes back to the cart.
+                        state.categories.forEach { c ->
+                            val chip = CategoryFilter.Only(c.id)
+                            val on = state.filter == chip
+                            FilterChip(on, { vm.setFilter(if (on) CategoryFilter.All else chip) }, { Text(c.name) })
+                        }
+                        if (state.hasUncategorised) {
+                            val on = state.filter == CategoryFilter.None
+                            FilterChip(on, { vm.setFilter(if (on) CategoryFilter.All else CategoryFilter.None) }, { Text("No category") })
+                        }
+                    }
+                }
+            }
+            if (state.activeItemCount == 0) {
+                item(key = "noItems") {
+                    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("The item list is empty. Add the shop's items with their prices first.", color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
+                        OutlinedButton(onClick = onOpenItems, modifier = Modifier.padding(top = 8.dp)) { Text("Open item list") }
+                    }
+                }
+            } else if (state.isPicking) {
+                if (state.picks.isEmpty()) {
+                    item(key = "noMatch") {
+                        Text("No items match.", color = cs.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(24.dp), textAlign = TextAlign.Center)
+                    }
+                }
+                items(state.picks, key = { "pick-" + it.id }) { item ->
+                    PickRow(item) { origin ->
+                        focusManager.clearFocus()
+                        dialog = NewBillDialog.Line(
+                            LineTarget(item.id, item.name, item.pricingUnit, item.packLabel, item.pricePaise),
+                            origin
+                        )
+                    }
+                }
+            }
+
+            if (cart.lines.isNotEmpty()) {
+                item(key = "cartHeader") {
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Cart · " + if (cart.lines.size == 1) "1 item" else "${cart.lines.size} items",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = {
+                            val old = vm.clear()
+                            showMessage("Cart cleared", "Undo") { vm.restore(old) }
+                        }) { Text("Clear") }
+                    }
+                }
+                itemsIndexed(cart.lines, key = { i, l -> "line-$i-${l.hashCode()}" }) { index, line ->
+                    CartLineRow(
+                        line = line,
+                        onClick = { origin ->
+                            dialog = NewBillDialog.Line(
+                                LineTarget(
+                                    line.itemId, line.itemName, line.pricingUnit, line.packLabel,
+                                    line.itemId?.let { state.listPrices[it] } ?: line.ratePaise, line, index
+                                ),
+                                origin
+                            )
+                        },
+                        onRemove = { removeLine(index) }
+                    )
+                }
+                item(key = "totals") {
+                    val tracker = rememberOriginTracker()
+                    TotalsCard(
+                        subtotal = state.totals.subtotalPaise,
+                        discount = state.totals.discountPaise,
+                        roundOff = state.totals.roundOffPaise,
+                        onDiscount = { tracker.mark(); dialog = NewBillDialog.Discount(tracker.windowCenter) },
+                        modifier = tracker.modifier
+                    )
+                }
+            } else if (!state.isPicking && state.activeItemCount > 0) {
+                item(key = "hint") {
+                    Text(
+                        "Search for an item or pick a category, then tap the item to add it.",
+                        color = cs.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(24.dp)
+                    )
+                }
+            }
+        }
+
+        // The total and Generate bill stay in view while the cart scrolls.
+        if (cart.lines.isNotEmpty()) {
+            HorizontalDivider(color = cs.outlineVariant)
+            val tracker = rememberOriginTracker()
+            Row(Modifier.fillMaxWidth().background(cs.surfaceContainerLow).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Total", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                    Text(formatInr(state.totals.totalPaise), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                    state.cartError?.let { Text(it.message(), style = MaterialTheme.typography.bodySmall, color = cs.error) }
+                }
+                Button(
+                    onClick = { focusManager.clearFocus(); tracker.mark(); dialog = NewBillDialog.Payment(tracker.windowCenter) },
+                    enabled = state.cartError == null,
+                    modifier = tracker.modifier
+                ) { Text("Generate bill") }
+            }
+        }
+    }
+
+    when (val d = dialog) {
+        null -> Unit
+        is NewBillDialog.Line -> LineDialog(
+            target = d.target,
+            origin = d.origin,
+            onDismiss = { dialog = null },
+            onDone = { line ->
+                dialog = null
+                if (d.target.existing == null) vm.addLine(line) else vm.replaceLine(d.target.index, line)
+            },
+            onRemove = if (d.target.existing == null) null else ({ dialog = null; removeLine(d.target.index) })
+        )
+        is NewBillDialog.Customer -> CustomerDialog(
+            current = cart.customer,
+            customers = state.customers,
+            recentIds = state.recentPartyIds,
+            origin = d.origin,
+            onDismiss = { dialog = null },
+            onPick = { dialog = null; vm.setCustomer(it) }
+        )
+        is NewBillDialog.Discount -> DiscountDialog(
+            currentPaise = cart.discountPaise,
+            subtotalPaise = state.totals.subtotalPaise,
+            origin = d.origin,
+            onDismiss = { dialog = null },
+            onSave = { dialog = null; vm.setDiscount(it) }
+        )
+        is NewBillDialog.Payment -> PaymentDialog(
+            totalPaise = state.totals.totalPaise,
+            customerLabel = cart.customer.label(),
+            saving = state.saving,
+            origin = d.origin,
+            onDismiss = { dialog = null },
+            onPay = { mode ->
+                vm.generate(mode) { saved: SavedBill? ->
+                    dialog = null
+                    if (saved != null) {
+                        showMessage("Bill #${saved.number} saved", "View") { onOpenBill(saved.id) }
+                    } else {
+                        showMessage("The bill was not saved. The customer may have been removed: choose again.", null, null)
+                    }
+                }
+            }
+        )
+    }
+}
+
+/** An item offered under the search box. */
+@Composable
+private fun PickRow(item: CatalogueItem, onClick: (Offset?) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val tracker = rememberOriginTracker()
+    Surface(
+        onClick = { tracker.mark(); onClick(tracker.windowCenter) },
+        shape = MaterialTheme.shapes.large,
+        color = cs.surfaceContainer,
+        modifier = tracker.modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp)
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(item.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(CatalogueRules.priceLabel(item), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+        }
+    }
+}
+
+/** One cart line: tap to change, swipe either way to remove. */
+@Composable
+private fun CartLineRow(line: CartLine, onClick: (Offset?) -> Unit, onRemove: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val tracker = rememberOriginTracker()
+    val swipe = rememberSwipeToDismissBoxState()
+    SwipeToDismissBox(
+        state = swipe,
+        onDismiss = { onRemove() },
+        backgroundContent = {
+            Box(
+                Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 3.dp)
+                    .background(cs.errorContainer, MaterialTheme.shapes.large)
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) { Icon(Icons.Default.Delete, contentDescription = null, tint = cs.onErrorContainer) }
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Surface(
+            onClick = { tracker.mark(); onClick(tracker.windowCenter) },
+            shape = MaterialTheme.shapes.large,
+            color = cs.surfaceContainer,
+            border = BorderStroke(1.dp, cs.outlineVariant),
+            modifier = tracker.modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp)
+        ) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(line.itemName, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(BillLabels.lineDetail(line), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                }
+                Text(formatInrExact(line.amountPaise), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TotalsCard(subtotal: Long, discount: Long, roundOff: Long, onDiscount: () -> Unit, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = cs.surfaceContainerLow,
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            TotalRow("Subtotal", formatInrExact(subtotal))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Discount", modifier = Modifier.weight(1f))
+                TextButton(onClick = onDiscount) {
+                    Text(if (discount > 0) "-" + formatInrExact(discount) else "Add discount")
+                }
+            }
+            TotalRow("Round-off", BillLabels.roundOff(roundOff))
+        }
+    }
+}
+
+@Composable
+private fun TotalRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Text(label, modifier = Modifier.weight(1f))
+        Text(value)
+    }
+}

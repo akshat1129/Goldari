@@ -9,7 +9,12 @@ import com.akshat.staffregister.data.local.ItemEntity
 import com.akshat.staffregister.data.local.PartyEntity
 import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.local.StaffDatabase
+import com.akshat.staffregister.data.repository.BillRepository
+import com.akshat.staffregister.domain.BillCustomer
+import com.akshat.staffregister.domain.Cart
+import com.akshat.staffregister.domain.CartLine
 import com.akshat.staffregister.domain.model.PartyType
+import com.akshat.staffregister.domain.model.PaymentMode
 import com.akshat.staffregister.domain.model.PricingUnit
 import com.akshat.staffregister.domain.model.RegisterBook
 import com.akshat.staffregister.domain.model.RegisterEntryType
@@ -49,7 +54,7 @@ class DatabaseMigrationTest {
         return JSONObject(text).getJSONObject("database")
     }
 
-    private val currentVersion = 4
+    private val currentVersion = 5
 
     /** Creates the tables, indices and Room bookkeeping of an old [version], then the shop's records. */
     private fun createDatabase(version: Int, extra: (SQLiteDatabase) -> Unit = {}) {
@@ -233,6 +238,56 @@ class DatabaseMigrationTest {
             // The foreign key keeps items when their category goes.
             catalogue.deleteCategory("c1")
             assertNull(catalogue.getItem("i1")!!.categoryId)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun upgradeFromVersion4KeepsTheItemListAndAddsBills() = runBlocking {
+        createDatabase(4) { db ->
+            db.execSQL(
+                "INSERT INTO parties (id, name, type, book, phone, note, isArchived, createdAt, updatedAt, linkedPartyId) " +
+                    "VALUES ('p1', 'Ramesh Kumar', 'CUSTOMER', 'MAIN', NULL, NULL, 0, 1, 1, NULL)"
+            )
+            db.execSQL("INSERT INTO item_categories (id, name, sortOrder) VALUES ('c1', 'Grains', 0)")
+            db.execSQL(
+                "INSERT INTO items (id, name, categoryId, pricingUnit, packLabel, pricePaise, isArchived, createdAt, updatedAt) " +
+                    "VALUES ('i1', 'Sugar (loose)', 'c1', 'KG', NULL, 4400, 0, 4, 4)"
+            )
+            db.execSQL(
+                "INSERT INTO items (id, name, categoryId, pricingUnit, packLabel, pricePaise, isArchived, createdAt, updatedAt) " +
+                    "VALUES ('i2', 'Rice 25 kg bag', 'c1', 'PACK', 'bag', 115000, 0, 5, 5)"
+            )
+            db.execSQL(
+                "INSERT INTO audit_log (entityType, entityId, action, beforeValue, afterValue, changedAt) " +
+                    "VALUES ('item', 'i1', 'ADDED', NULL, 'Sugar (loose)', 6)"
+            )
+        }
+        val db = Room.databaseBuilder(context, StaffDatabase::class.java, dbName).build()
+        try {
+            assertCurrentSchema(db)
+            val backup = db.backupDao()
+            assertEquals(2, backup.employees().size)
+            assertEquals(1, backup.parties().size)
+            assertEquals(listOf("Rice 25 kg bag", "Sugar (loose)"), db.catalogueDao().observeItems().first().map { it.name })
+            assertEquals(2, backup.audit().size)
+            assertEquals(0, backup.bills().size)
+            assertEquals(0, backup.billLines().size)
+
+            // Bills work on the upgraded database.
+            val sugar = CartLine("i1", "Sugar (loose)", PricingUnit.KG, null, 4_400, 2_500, 11_000)
+            val bag = CartLine("i2", "Rice 25 kg bag", PricingUnit.PACK, "bag", 115_000, 1_000, 115_000)
+            val cart = Cart(BillCustomer.Party("p1", "Ramesh Kumar"), listOf(sugar, bag), discountPaise = 1_000)
+            val saved = BillRepository(db).generate(cart, PaymentMode.CASH, "2026-12-05")!!
+            assertEquals(1, saved.number)
+            assertEquals(125_000L, backup.bills().single().totalPaise)
+            // Deleting the item or the party keeps the bill and its copies, without the link.
+            db.catalogueDao().deleteItem("i1")
+            assertNull(backup.billLines().single { it.lineNo == 1 }.itemId)
+            assertEquals("Sugar (loose)", backup.billLines().single { it.lineNo == 1 }.itemName)
+            db.openHelper.writableDatabase.execSQL("DELETE FROM parties WHERE id = 'p1'")
+            assertNull(backup.bills().single().partyId)
+            assertEquals("Ramesh Kumar", backup.bills().single().customerName)
         } finally {
             db.close()
         }

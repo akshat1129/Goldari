@@ -28,10 +28,11 @@ Everything lives under `app/src/main/java/com/akshat/staffregister/`.
 | Package | Contents |
 |---|---|
 | `core` | Dates (`YYYY-MM-DD` strings) and money (paise formatting and parsing). |
-| `domain` | Business rules: wage calculation, attendance cycles, balances, oldest-first clearing, register rules, catalogue search, PIN and reminder logic, Drive retention. |
-| `domain/model` | Enums and small types shared by the rules (attendance status, ledger and register entry types, pricing units). |
+| `domain` | Business rules: wage calculation, attendance cycles, balances, oldest-first clearing, register rules, catalogue search, bill maths and layout, PIN and reminder logic, Drive retention. |
+| `domain/model` | Enums and small types shared by the rules (attendance status, ledger and register entry types, pricing units, payment modes). |
 | `data/local` | Room database, entities and DAOs. |
-| `data/repository` | Repositories for employees, attendance, the staff ledger, the register and the item catalogue. |
+| `data/repository` | Repositories for employees, attendance, the staff ledger, the register, the item catalogue and bills. |
+| `data/billing` | The unfinished cart, kept in app preferences so it survives the app being closed. |
 | `data/backup` | Backup snapshot, JSON codec, validator, restore, and the Drive backup manager. |
 | `sync` | Google sign-in, Drive REST calls and the background backup worker. |
 | `security` | The optional PIN lock (salted hash, retry pause, relock after time away). |
@@ -50,6 +51,8 @@ The app is wired by hand in `AppContainer` (no dependency injection framework), 
   entries every time.
 - **Copies on documents:** anything that a later record must not change (for example an item's
   name and price on a bill) is copied into that record.
+- **Exact quantities:** bill quantities are whole thousandths (grams, millilitres, or 1/1000 of a
+  piece), and every rounding is half-up in whole paise.
 
 ## Database versions
 
@@ -63,6 +66,7 @@ from its exported schema, filling it with records, and opening it with the curre
 | 2 | Parties (customers and suppliers) and register entries |
 | 3 | Links between a customer and a supplier who are the same person; paired entries |
 | 4 | Item categories and items (the price list) |
+| 5 | Bills and bill lines |
 
 ## Backup format
 
@@ -73,6 +77,7 @@ A backup is one JSON file with a format version and record counts for every tabl
 | 1 | Attendance and the staff ledger |
 | 2 | Adds the register |
 | 3 | Adds the item catalogue |
+| 4 | Adds bills |
 
 Older formats always restore. A file only replaces the parts it holds: restoring an older file
 leaves the newer parts on the phone (and their audit rows) as they are. Every file is validated

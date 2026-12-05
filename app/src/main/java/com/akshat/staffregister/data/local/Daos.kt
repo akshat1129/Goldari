@@ -6,6 +6,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import androidx.room.Upsert
+import com.akshat.staffregister.domain.model.BillStatus
+import com.akshat.staffregister.domain.model.PaymentMode
 import com.akshat.staffregister.domain.model.RegisterBook
 import com.akshat.staffregister.domain.model.RegisterEntryType
 import kotlinx.coroutines.flow.Flow
@@ -247,4 +249,54 @@ interface CatalogueDao {
 
     @Query("DELETE FROM item_categories WHERE id = :id")
     suspend fun deleteCategory(id: String)
+}
+
+/** A bill as listed on the Bills tab. */
+data class BillRow(
+    val id: String,
+    val billNumber: Int,
+    val billDate: String,
+    val createdAt: Long,
+    val customerName: String?,
+    val totalPaise: Long,
+    val paidMode: PaymentMode?,
+    val status: BillStatus,
+    val lineCount: Int
+)
+
+@Dao
+interface BillDao {
+    @Insert suspend fun insertBill(bill: BillEntity)
+    @Insert suspend fun insertLines(lines: List<BillLineEntity>)
+    @Update suspend fun updateBill(bill: BillEntity)
+
+    @Query("SELECT * FROM bills WHERE id = :id")
+    suspend fun getBill(id: String): BillEntity?
+
+    @Query("SELECT * FROM bills WHERE id = :id")
+    fun observeBill(id: String): Flow<BillEntity?>
+
+    @Query("SELECT * FROM bill_lines WHERE billId = :billId ORDER BY lineNo")
+    fun observeLines(billId: String): Flow<List<BillLineEntity>>
+
+    @Query("SELECT * FROM bill_lines WHERE billId = :billId ORDER BY lineNo")
+    suspend fun lines(billId: String): List<BillLineEntity>
+
+    @Query("SELECT MAX(billNumber) FROM bills")
+    suspend fun maxBillNumber(): Int?
+
+    @Query(
+        "SELECT id, billNumber, billDate, createdAt, customerName, totalPaise, paidMode, status, " +
+            "(SELECT COUNT(*) FROM bill_lines WHERE billId = bills.id) AS lineCount " +
+            "FROM bills WHERE billDate = :date ORDER BY billNumber DESC"
+    )
+    fun observeBillsOn(date: String): Flow<List<BillRow>>
+
+    /** Every bill, newest first; the Bills tab's search filters these. */
+    @Query(
+        "SELECT id, billNumber, billDate, createdAt, customerName, totalPaise, paidMode, status, " +
+            "(SELECT COUNT(*) FROM bill_lines WHERE billId = bills.id) AS lineCount " +
+            "FROM bills ORDER BY billNumber DESC"
+    )
+    fun observeAllBills(): Flow<List<BillRow>>
 }

@@ -2,6 +2,8 @@ package com.akshat.staffregister.data.backup
 
 import com.akshat.staffregister.data.local.AttendanceEntity
 import com.akshat.staffregister.data.local.AuditLogEntity
+import com.akshat.staffregister.data.local.BillEntity
+import com.akshat.staffregister.data.local.BillLineEntity
 import com.akshat.staffregister.data.local.EmployeeEntity
 import com.akshat.staffregister.data.local.ItemCategoryEntity
 import com.akshat.staffregister.data.local.ItemEntity
@@ -10,8 +12,10 @@ import com.akshat.staffregister.data.local.PartyEntity
 import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.local.WageRateEntity
 import com.akshat.staffregister.domain.model.AttendanceStatus
+import com.akshat.staffregister.domain.model.BillStatus
 import com.akshat.staffregister.domain.model.LedgerType
 import com.akshat.staffregister.domain.model.PartyType
+import com.akshat.staffregister.domain.model.PaymentMode
 import com.akshat.staffregister.domain.model.PricingUnit
 import com.akshat.staffregister.domain.model.RegisterBook
 import com.akshat.staffregister.domain.model.RegisterEntryType
@@ -29,9 +33,11 @@ import org.json.JSONObject
  *      Both are optional, so format 2 files written before R2 read exactly as before.
  *  3 - adds the item list of the Billing lateral (item categories, items). Phase B1.
  *      Older files still restore, and leave the phone's item list as it is.
+ *  4 - adds bills and their lines. Phase B2. Older files still restore, and leave the
+ *      phone's bills as they are.
  */
 object BackupCodec {
-    const val FORMAT_VERSION = 3
+    const val FORMAT_VERSION = 4
     const val APP_ID = "staff-register"
 
     fun encode(s: BackupSnapshot): String {
@@ -51,6 +57,8 @@ object BackupCodec {
                 .put("registerEntries", s.registerEntries.size)
                 .put("itemCategories", s.itemCategories.size)
                 .put("items", s.items.size)
+                .put("bills", s.bills.size)
+                .put("billLines", s.billLines.size)
         )
         root.put("employees", JSONArray().also { a -> s.employees.forEach { a.put(employeeJson(it)) } })
         root.put("wageRates", JSONArray().also { a -> s.wageRates.forEach { a.put(wageRateJson(it)) } })
@@ -61,6 +69,8 @@ object BackupCodec {
         root.put("registerEntries", JSONArray().also { a -> s.registerEntries.forEach { a.put(registerEntryJson(it)) } })
         root.put("itemCategories", JSONArray().also { a -> s.itemCategories.forEach { a.put(categoryJson(it)) } })
         root.put("items", JSONArray().also { a -> s.items.forEach { a.put(itemJson(it)) } })
+        root.put("bills", JSONArray().also { a -> s.bills.forEach { a.put(billJson(it)) } })
+        root.put("billLines", JSONArray().also { a -> s.billLines.forEach { a.put(billLineJson(it)) } })
         return root.toString(2)
     }
 
@@ -93,6 +103,9 @@ object BackupCodec {
             val itemCategories =
                 if (version >= 3) root.getJSONArray("itemCategories").objects().map(::category) else emptyList()
             val items = if (version >= 3) root.getJSONArray("items").objects().map(::item) else emptyList()
+            // Files before version 4 have no bills; restoring them leaves the phone's bills alone.
+            val bills = if (version >= 4) root.getJSONArray("bills").objects().map(::bill) else emptyList()
+            val billLines = if (version >= 4) root.getJSONArray("billLines").objects().map(::billLine) else emptyList()
 
             val counts = root.getJSONObject("counts")
             val countsMatch = counts.getInt("employees") == employees.size &&
@@ -103,13 +116,16 @@ object BackupCodec {
                 (version < 2 || (counts.getInt("parties") == parties.size &&
                     counts.getInt("registerEntries") == registerEntries.size)) &&
                 (version < 3 || (counts.getInt("itemCategories") == itemCategories.size &&
-                    counts.getInt("items") == items.size))
+                    counts.getInt("items") == items.size)) &&
+                (version < 4 || (counts.getInt("bills") == bills.size &&
+                    counts.getInt("billLines") == billLines.size))
             if (!countsMatch) throw BackupFormatException("The backup file is damaged or incomplete.")
 
             return BackupSnapshot(
                 root.getLong("createdAt"), employees, wageRates, attendance, ledger, audit,
                 parties = parties, registerEntries = registerEntries,
-                itemCategories = itemCategories, items = items, formatVersion = version
+                itemCategories = itemCategories, items = items, bills = bills, billLines = billLines,
+                formatVersion = version
             )
         } catch (e: JSONException) {
             throw BackupFormatException("The backup file is damaged or incomplete.")
@@ -162,6 +178,20 @@ object BackupCodec {
         .put("id", i.id).put("name", i.name).putOpt("categoryId", i.categoryId)
         .put("pricingUnit", i.pricingUnit.name).putOpt("packLabel", i.packLabel).put("pricePaise", i.pricePaise)
         .put("isArchived", i.isArchived).put("createdAt", i.createdAt).put("updatedAt", i.updatedAt)
+
+    private fun billJson(b: BillEntity) = JSONObject()
+        .put("id", b.id).put("billNumber", b.billNumber).put("billDate", b.billDate)
+        .put("createdAt", b.createdAt).put("updatedAt", b.updatedAt)
+        .putOpt("partyId", b.partyId).putOpt("customerName", b.customerName)
+        .put("subtotalPaise", b.subtotalPaise).put("discountPaise", b.discountPaise)
+        .put("roundOffPaise", b.roundOffPaise).put("totalPaise", b.totalPaise).put("paidPaise", b.paidPaise)
+        .putOpt("paidMode", b.paidMode?.name).put("creditPaise", b.creditPaise).putOpt("creditBook", b.creditBook?.name)
+        .put("status", b.status.name).putOpt("imagePath", b.imagePath)
+
+    private fun billLineJson(l: BillLineEntity) = JSONObject()
+        .put("id", l.id).put("billId", l.billId).put("lineNo", l.lineNo).putOpt("itemId", l.itemId)
+        .put("itemName", l.itemName).put("pricingUnit", l.pricingUnit.name).putOpt("packLabel", l.packLabel)
+        .put("quantityMilli", l.quantityMilli).put("ratePaise", l.ratePaise).put("amountPaise", l.amountPaise)
 
     // ---- decoding helpers ----
     private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
@@ -219,6 +249,24 @@ object BackupCodec {
         pricingUnit = PricingUnit.valueOf(o.getString("pricingUnit")), packLabel = o.stringOrNull("packLabel"),
         pricePaise = o.getLong("pricePaise"), isArchived = o.getBoolean("isArchived"),
         createdAt = o.getLong("createdAt"), updatedAt = o.getLong("updatedAt")
+    )
+
+    private fun bill(o: JSONObject) = BillEntity(
+        id = o.getString("id"), billNumber = o.getInt("billNumber"), billDate = o.getString("billDate"),
+        createdAt = o.getLong("createdAt"), updatedAt = o.getLong("updatedAt"),
+        partyId = o.stringOrNull("partyId"), customerName = o.stringOrNull("customerName"),
+        subtotalPaise = o.getLong("subtotalPaise"), discountPaise = o.getLong("discountPaise"),
+        roundOffPaise = o.getLong("roundOffPaise"), totalPaise = o.getLong("totalPaise"), paidPaise = o.getLong("paidPaise"),
+        paidMode = o.stringOrNull("paidMode")?.let { PaymentMode.valueOf(it) },
+        creditPaise = o.getLong("creditPaise"), creditBook = o.stringOrNull("creditBook")?.let { RegisterBook.valueOf(it) },
+        status = BillStatus.valueOf(o.getString("status")), imagePath = o.stringOrNull("imagePath")
+    )
+
+    private fun billLine(o: JSONObject) = BillLineEntity(
+        id = o.getString("id"), billId = o.getString("billId"), lineNo = o.getInt("lineNo"),
+        itemId = o.stringOrNull("itemId"), itemName = o.getString("itemName"),
+        pricingUnit = PricingUnit.valueOf(o.getString("pricingUnit")), packLabel = o.stringOrNull("packLabel"),
+        quantityMilli = o.getLong("quantityMilli"), ratePaise = o.getLong("ratePaise"), amountPaise = o.getLong("amountPaise")
     )
 
     private fun audit(o: JSONObject) = AuditLogEntity(

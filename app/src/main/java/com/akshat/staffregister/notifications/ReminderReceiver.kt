@@ -46,7 +46,8 @@ class ReminderReceiver : BroadcastReceiver() {
                         val lastBackup = maxOf(backup.lastBackupAt.value, if (drive.enabled) drive.lastSuccessAt else 0L)
                         val hasData = container.database.backupDao().employeeCount() > 0 ||
                             container.database.registerDao().allParties().isNotEmpty() ||
-                            container.database.backupDao().itemCount() > 0
+                            container.database.backupDao().itemCount() > 0 ||
+                            container.database.backupDao().billCount() > 0
                         if (BackupReminderLogic.shouldRemind(now, lastBackup, backup.baselineAt, settings.lastBackupReminderAt, hasData)) {
                             Notifications.postBackupReminder(app, BackupReminderLogic.daysSince(now, lastBackup))
                             settings.lastBackupReminderAt = now

@@ -4,34 +4,68 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
-import androidx.compose.material.icons.filled.AddShoppingCart
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.akshat.staffregister.ui.common.ComingSoon
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.akshat.staffregister.ui.common.LateralTopBar
+import com.akshat.staffregister.ui.common.SimpleFactory
 import com.akshat.staffregister.ui.common.horizontalSwipe
+import com.akshat.staffregister.ui.common.rememberContainer
 import com.akshat.staffregister.ui.common.rememberOriginTracker
+import kotlinx.coroutines.launch
 
 private val BillingTabs = listOf("New bill", "Bills")
 
 /**
- * The Billing lateral: New bill and Bills (filled in from Phase B2), and the item list (Phase B1),
- * which opens from the icon in the top bar (scope Section 4).
+ * The Billing lateral: New bill (the cart) and Bills (history), from Phase B2; the item list
+ * (Phase B1) opens from the icon in the top bar (scope Section 4).
  */
 @Composable
-fun BillingScreen(onOpenSettings: () -> Unit, onOpenItems: () -> Unit, bottomBar: @Composable () -> Unit) {
+fun BillingScreen(
+    onOpenSettings: () -> Unit,
+    onOpenItems: () -> Unit,
+    onOpenBill: (String) -> Unit,
+    bottomBar: @Composable () -> Unit
+) {
+    val container = rememberContainer()
+    val newBill: NewBillViewModel = viewModel(key = "newBill", factory = SimpleFactory { NewBillViewModel(container) })
+    val bills: BillsViewModel = viewModel(key = "bills", factory = SimpleFactory { BillsViewModel(container) })
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val itemsTracker = rememberOriginTracker()
     val openItems = { itemsTracker.mark(); onOpenItems() }
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val cartShown = newBill.uiState.collectAsStateWithLifecycle().value.cart.lines.isNotEmpty()
+
+    fun showMessage(message: String, actionLabel: String?, onAction: (() -> Unit)?) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = actionLabel,
+                withDismissAction = true,
+                duration = if (actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) onAction?.invoke()
+        }
+    }
+
     Scaffold(
         topBar = {
             LateralTopBar(
@@ -47,6 +81,10 @@ fun BillingScreen(onOpenSettings: () -> Unit, onOpenItems: () -> Unit, bottomBar
                 }
             )
         },
+        // On New bill the messages sit above the total and Generate bill, never over them.
+        snackbarHost = {
+            SnackbarHost(snackbarHostState, Modifier.padding(bottom = if (tab == 0 && cartShown) 84.dp else 0.dp))
+        },
         bottomBar = bottomBar
     ) { padding ->
         Box(
@@ -56,18 +94,9 @@ fun BillingScreen(onOpenSettings: () -> Unit, onOpenItems: () -> Unit, bottomBar
             )
         ) {
             if (tab == 0) {
-                ComingSoon(
-                    Icons.Default.AddShoppingCart, "New bill",
-                    "Making bills comes in the next phase. The item list is ready now: add the shop's items " +
-                        "with their prices, so billing can start from them.",
-                    actionLabel = "Open item list",
-                    onAction = openItems
-                )
+                NewBillTab(newBill, ::showMessage, onOpenBill = onOpenBill, onOpenItems = openItems)
             } else {
-                ComingSoon(
-                    Icons.AutoMirrored.Filled.ReceiptLong, "Bills",
-                    "Every bill you make will be listed here by date."
-                )
+                BillsTab(bills, onOpenBill = onOpenBill)
             }
         }
     }

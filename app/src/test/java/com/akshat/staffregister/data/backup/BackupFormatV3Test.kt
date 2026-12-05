@@ -25,9 +25,9 @@ class BackupFormatV3Test {
 
     private fun errors(s: BackupSnapshot) = BackupValidator.structuralErrors(s)
 
-    @Test fun newBackupsAreWrittenAsVersion3WithItemCounts() {
+    @Test fun newBackupsCarryItemCounts() {
         val json = JSONObject(BackupCodec.encode(sampleSnapshotWithCatalogue()))
-        assertEquals(3, json.getInt("formatVersion"))
+        assertTrue(json.getInt("formatVersion") >= 3)
         assertEquals(2, json.getJSONObject("counts").getInt("itemCategories"))
         assertEquals(4, json.getJSONObject("counts").getInt("items"))
     }
@@ -119,7 +119,7 @@ class BackupFormatV3Test {
 
     @Test fun version2ConfirmationSaysTheItemListIsKept() {
         val text = BackupMessages.confirmBody(BackupCodec.decode(asVersion2File(sampleSnapshotWithRegister())))
-        assertTrue(text.contains("The item list is not changed"))
+        assertTrue(text.contains("The item list and the bills are not changed"))
         assertTrue(text.contains("• 2 customers and suppliers"))
         assertFalse(text.contains("items in the price list"))
         assertFalse(text.contains("ALL data"))
@@ -127,8 +127,8 @@ class BackupFormatV3Test {
 
     @Test fun resultTextSaysWhatHappenedToTheItemList() {
         val kept = BackupMessages.resultText(RestoreSummary(1, 3, 1, 0, parties = 2, registerEntries = 5, catalogueKept = true))
-        assertTrue(kept.contains("The item list was left as it was"))
-        val full = BackupMessages.resultText(RestoreSummary(1, 3, 1, 0, parties = 2, registerEntries = 5, items = 4))
-        assertTrue(full.contains("5 register entries, and 4 items."))
+        assertTrue(kept.contains("The item list and the bills were left as they were"))
+        val noBills = BackupMessages.resultText(RestoreSummary(1, 3, 1, 0, parties = 2, registerEntries = 5, items = 4, billsKept = true))
+        assertTrue(noBills.contains("5 register entries, and 4 items. The bills were left as they were."))
     }
 }
