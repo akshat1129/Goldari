@@ -30,9 +30,9 @@ class BackupFormatV4Test {
     private fun withLine(s: BackupSnapshot, index: Int, change: (BillLineEntity) -> BillLineEntity) =
         s.copy(billLines = s.billLines.toMutableList().also { it[index] = change(it[index]) })
 
-    @Test fun newBackupsAreWrittenAsVersion4WithBillCounts() {
+    @Test fun newBackupsCarryBillCounts() {
         val json = JSONObject(BackupCodec.encode(sampleSnapshotWithBills()))
-        assertEquals(4, json.getInt("formatVersion"))
+        assertEquals(BackupCodec.FORMAT_VERSION, json.getInt("formatVersion"))
         assertEquals(2, json.getJSONObject("counts").getInt("bills"))
         assertEquals(3, json.getJSONObject("counts").getInt("billLines"))
     }

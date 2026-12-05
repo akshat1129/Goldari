@@ -240,6 +240,7 @@ fun StaffNavHost(showPermissionPrompt: Boolean = true) {
                             origins.origin = TransformOrigin.Center
                             nav.navigate(Routes.ARCHIVED_PARTIES)
                         },
+                        onOpenBill = { nav.navigate(Routes.bill(it)) },
                         bottomBar = bottomBar
                     )
                 }
@@ -277,7 +278,8 @@ fun StaffNavHost(showPermissionPrompt: Boolean = true) {
                         partyId = id,
                         onBack = { nav.popBackStack() },
                         // The linked side replaces this account, so Back still returns to the list.
-                        onOpenParty = { other -> nav.navigate(Routes.party(other)) { popUpTo(Routes.PARTY) { inclusive = true } } }
+                        onOpenParty = { other -> nav.navigate(Routes.party(other)) { popUpTo(Routes.PARTY) { inclusive = true } } },
+                        onOpenBill = { nav.navigate(Routes.bill(it)) }
                     )
                 }
             }

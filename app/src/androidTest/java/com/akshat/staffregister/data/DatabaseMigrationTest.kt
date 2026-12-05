@@ -11,6 +11,7 @@ import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.local.StaffDatabase
 import com.akshat.staffregister.data.repository.BillRepository
 import com.akshat.staffregister.domain.BillCustomer
+import com.akshat.staffregister.domain.BillPayment
 import com.akshat.staffregister.domain.Cart
 import com.akshat.staffregister.domain.CartLine
 import com.akshat.staffregister.domain.model.PartyType
@@ -24,6 +25,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,7 +56,7 @@ class DatabaseMigrationTest {
         return JSONObject(text).getJSONObject("database")
     }
 
-    private val currentVersion = 5
+    private val currentVersion = 6
 
     /** Creates the tables, indices and Room bookkeeping of an old [version], then the shop's records. */
     private fun createDatabase(version: Int, extra: (SQLiteDatabase) -> Unit = {}) {
@@ -288,6 +290,53 @@ class DatabaseMigrationTest {
             db.openHelper.writableDatabase.execSQL("DELETE FROM parties WHERE id = 'p1'")
             assertNull(backup.bills().single().partyId)
             assertEquals("Ramesh Kumar", backup.bills().single().customerName)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun upgradeFromVersion5KeepsBillsAndTheRegisterAndAddsTheBillLink() = runBlocking {
+        createDatabase(5) { db ->
+            db.execSQL(
+                "INSERT INTO parties (id, name, type, book, phone, note, isArchived, createdAt, updatedAt, linkedPartyId) " +
+                    "VALUES ('p1', 'Ramesh Kumar', 'CUSTOMER', 'MAIN', NULL, NULL, 0, 1, 1, NULL)"
+            )
+            db.execSQL(
+                "INSERT INTO register_entries (id, partyId, oneOffName, entryDate, type, signedAmountPaise, settledToday, note, createdAt, updatedAt, pairedEntryId) " +
+                    "VALUES ('re1', 'p1', NULL, '2026-12-01', 'CREDIT_SALE', 200000, 0, NULL, 2, 2, NULL)"
+            )
+            db.execSQL(
+                "INSERT INTO bills (id, billNumber, billDate, createdAt, updatedAt, partyId, customerName, subtotalPaise, discountPaise, " +
+                    "roundOffPaise, totalPaise, paidPaise, paidMode, creditPaise, creditBook, status, imagePath) " +
+                    "VALUES ('b1', 1, '2026-12-05', 3, 3, 'p1', 'Ramesh Kumar', 12000, 0, 0, 12000, 12000, 'CASH', 0, NULL, 'ACTIVE', NULL)"
+            )
+            db.execSQL(
+                "INSERT INTO bill_lines (id, billId, lineNo, itemId, itemName, pricingUnit, packLabel, quantityMilli, ratePaise, amountPaise) " +
+                    "VALUES ('l1', 'b1', 1, NULL, 'Rice (loose)', 'KG', NULL, 2500, 4800, 12000)"
+            )
+        }
+        val db = Room.databaseBuilder(context, StaffDatabase::class.java, dbName).build()
+        try {
+            assertCurrentSchema(db)
+            val backup = db.backupDao()
+            assertEquals(2, backup.employees().size)
+            assertEquals(listOf("b1"), backup.bills().map { it.id })
+            assertEquals(1, backup.billLines().size)
+            val old = backup.registerEntries().single()
+            assertEquals("re1", old.id)
+            assertNull(old.billId)
+            assertEquals(200_000L, db.registerDao().partyBalance("p1"))
+
+            // A part-paid bill on the upgraded database writes its linked entries.
+            val line = CartLine(null, "Rice 25 kg bag", PricingUnit.PACK, "bag", 125_000, 1_000, 125_000)
+            val cart = Cart(BillCustomer.Party("p1", "Ramesh Kumar"), listOf(line))
+            val saved = BillRepository(db).generate(cart, BillPayment.PartPaid(100_000, PaymentMode.CASH), "2026-12-05")!!
+            assertEquals(2, saved.number)
+            assertEquals(2, db.registerDao().entriesForBill(saved.id).size)
+            assertEquals(225_000L, db.registerDao().partyBalance("p1"))
+            // The unique index keeps one entry of each type per bill.
+            val dup = db.registerDao().entriesForBill(saved.id).first().copy(id = "dup")
+            assertTrue(runCatching { db.registerDao().insertEntry(dup) }.isFailure)
         } finally {
             db.close()
         }

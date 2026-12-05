@@ -18,7 +18,7 @@ The app has three parts, called *laterals*, each a tab in the bottom bar:
 |---|---|
 | **Attendance** | Daily attendance for staff in two halves of the day, daily wage rates that can change over time, and a running wage ledger per person (wages earned, payments and advances). |
 | **Register** | The day's page of larger transactions, and two account books of customers and suppliers. Balances are always derived from entries; bulk payments clear the oldest bills first, with the same marks the paper register uses. |
-| **Billing** | A price list of items (loose items by weight or volume, packed items by count), with categories and search; a quick cart that takes a weight or a rupee amount, discounts and round-off; numbered bills paid by cash or UPI, with a day-by-day bill history; each bill printed on a Bluetooth receipt printer, saved as a picture in the phone's gallery, and shareable. Credit bills linked to the register are being built next. |
+| **Billing** | A price list of items (loose items by weight or volume, packed items by count), with categories and search; a quick cart that takes a weight or a rupee amount, discounts and round-off; numbered bills paid by cash or UPI, or given fully or partly on credit to a saved customer (the unpaid part goes straight into that customer's register account, and cancelling the bill takes it out again); a day-by-day bill history; each bill printed on a Bluetooth receipt printer, saved as a picture in the phone's gallery, and shareable. |
 
 ## Principles
 
@@ -81,6 +81,6 @@ before sign-in works; everything else runs without it.
 The app is built in small phases, each with its own tests:
 
 - **Done:** Attendance and staff wage ledger; Register (daily page, account books, settlements);
-  optional PIN lock and Drive backup; the Billing price list; bills paid by cash or UPI; receipt
-  printing and bill images.
-- **Next:** linking credit bills to the Register, and a visual refresh of the whole app.
+  optional PIN lock and Drive backup; the Billing price list; bills paid by cash, UPI or on
+  credit, with credit bills linked to the Register; receipt printing and bill images.
+- **Next:** a visual refresh of the whole app.

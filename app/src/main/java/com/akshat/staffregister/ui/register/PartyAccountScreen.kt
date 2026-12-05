@@ -90,7 +90,12 @@ private sealed interface EntryFormMode {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PartyAccountScreen(partyId: String, onBack: () -> Unit, onOpenParty: (String) -> Unit = {}) {
+fun PartyAccountScreen(
+    partyId: String,
+    onBack: () -> Unit,
+    onOpenParty: (String) -> Unit = {},
+    onOpenBill: (String) -> Unit = {}
+) {
     val container = rememberContainer()
     val scope = rememberCoroutineScope()
     val vm: PartyAccountViewModel = viewModel(
@@ -271,7 +276,8 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit, onOpenParty: (String
             }
             items(visible, key = { it.entry.id }) { row ->
                 Column(Modifier.animateItem()) {
-                    EntryRow(row, onClick = { actionEntry = row.entry })
+                    // A credit bill's entries cannot be changed here: they open the bill.
+                    EntryRow(row, onClick = { row.entry.billId?.let(onOpenBill) ?: run { actionEntry = row.entry } })
                     HorizontalDivider(Modifier.padding(horizontal = 20.dp))
                 }
             }
@@ -466,7 +472,24 @@ fun PartyAccountScreen(partyId: String, onBack: () -> Unit, onOpenParty: (String
 
     // ----- permanent delete: step 1 (what will be lost); a settled party needs only this one -----
     val preview = deletePreview
-    if (deleteStep == 1 && preview != null && party != null) {
+    if (deleteStep == 1 && preview != null && party != null && preview.creditBills > 0) {
+        // Scope 14: a party with credit bills cannot be deleted; the bills would lose their entries.
+        val bills = if (preview.creditBills == 1) "1 credit bill is" else "${preview.creditBills} credit bills are"
+        AlertDialog(
+            onDismissRequest = { closeDelete() },
+            title = { Text("${party.name} cannot be deleted") },
+            text = {
+                Text(
+                    "$bills in this account. Archive ${party.name} instead: it hides the party and keeps everything. " +
+                        "To delete, first cancel those bills in Billing."
+                )
+            },
+            confirmButton = {
+                if (!party.isArchived) TextButton(onClick = { closeDelete(); showArchive = true }) { Text("Archive instead") }
+            },
+            dismissButton = { TextButton(onClick = { closeDelete() }) { Text("Close") } }
+        )
+    } else if (deleteStep == 1 && preview != null && party != null) {
         val balance = preview.balancePaise
         val confirmations = RegisterRules.deleteConfirmations(balance)
         AlertDialog(
@@ -602,7 +625,10 @@ private fun EntryRow(row: PartyEntryRow, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(e.type.label() + if (e.settledToday) " · settled same day" else "", fontWeight = FontWeight.Medium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (e.billId != null) BillMark()
+                Text(e.type.label() + if (e.settledToday) " · settled same day" else "", fontWeight = FontWeight.Medium)
+            }
             Text(
                 Dates.shortDisplay(e.entryDate) + (e.note?.let { " · $it" } ?: ""),
                 style = MaterialTheme.typography.bodySmall,

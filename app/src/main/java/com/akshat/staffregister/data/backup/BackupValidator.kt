@@ -2,6 +2,7 @@ package com.akshat.staffregister.data.backup
 
 import com.akshat.staffregister.domain.CatalogueRules
 import com.akshat.staffregister.domain.WageCalculator
+import com.akshat.staffregister.domain.model.BillStatus
 import com.akshat.staffregister.domain.model.LedgerType
 import com.akshat.staffregister.domain.model.RegisterEntryType
 
@@ -145,6 +146,8 @@ object BackupValidator {
         }
         if (bills.any { it.paidPaise + it.creditPaise != it.totalPaise }) errors += "a bill's payment does not match its total"
         if (bills.any { (it.paidPaise > 0) != (it.paidMode != null) }) errors += "a bill's payment mode is missing"
+        if (bills.any { (it.creditPaise > 0) != (it.creditBook != null) }) errors += "a credit bill's register is missing"
+        errors += billEntryErrors(s)
 
         val lines = s.billLines
         if (lines.map { it.id }.toSet().size != lines.size) errors += "duplicate bill line ids"
@@ -156,6 +159,36 @@ object BackupValidator {
         }
         val sums = lines.groupBy { it.billId }.mapValues { (_, l) -> l.sumOf { it.amountPaise } }
         if (bills.any { (sums[it.id] ?: 0L) != it.subtotalPaise }) errors += "a bill's lines do not add up to its subtotal"
+        return errors
+    }
+
+    /**
+     * Register entries made by credit bills (backup format 5): each active bill with a credit part has
+     * exactly its Credit sale for the total and, when part paid, its Payment received, for the bill's
+     * party on the bill's date. Cancelled and fully paid bills have none.
+     */
+    private fun billEntryErrors(s: BackupSnapshot): List<String> {
+        val errors = mutableListOf<String>()
+        val bills = s.bills.associateBy { it.id }
+        val linked = s.registerEntries.filter { it.billId != null }
+        if (linked.any { it.billId !in bills }) {
+            errors += "a register entry points to a missing bill"
+            return errors
+        }
+        val byBill = linked.groupBy { it.billId!! }
+        val ok = s.bills.all { b ->
+            val entries = byBill[b.id].orEmpty()
+            // A bill whose party is gone (only after restoring a file older than format 4) keeps no entries.
+            val wanted = b.status == BillStatus.ACTIVE && b.creditPaise > 0 && b.partyId != null
+            if (!wanted) return@all entries.isEmpty()
+            val sale = entries.filter { it.type == RegisterEntryType.CREDIT_SALE }
+            val paid = entries.filter { it.type == RegisterEntryType.PAYMENT_RECEIVED }
+            sale.size == 1 && sale[0].signedAmountPaise == b.totalPaise &&
+                paid.size == (if (b.paidPaise > 0) 1 else 0) && paid.all { it.signedAmountPaise == -b.paidPaise } &&
+                entries.size == sale.size + paid.size &&
+                entries.all { it.partyId != null && it.partyId == b.partyId && it.entryDate == b.billDate && !it.settledToday }
+        }
+        if (!ok) errors += "a credit bill's register entries do not match the bill"
         return errors
     }
 

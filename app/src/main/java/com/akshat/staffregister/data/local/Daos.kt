@@ -214,6 +214,14 @@ interface RegisterDao {
 
     @Query("UPDATE parties SET linkedPartyId = NULL, updatedAt = :now WHERE linkedPartyId = :partyId")
     suspend fun clearLinksTo(partyId: String, now: Long)
+
+    /** The entries a credit or part-paid bill made (Phase B4). */
+    @Query("SELECT * FROM register_entries WHERE billId = :billId ORDER BY createdAt ASC, rowid ASC")
+    suspend fun entriesForBill(billId: String): List<RegisterEntryEntity>
+
+    /** How many bills have entries in this party's account: a party with any cannot be deleted. */
+    @Query("SELECT COUNT(DISTINCT billId) FROM register_entries WHERE partyId = :partyId AND billId IS NOT NULL")
+    suspend fun creditBillCount(partyId: String): Int
 }
 
 @Dao
@@ -260,6 +268,7 @@ data class BillRow(
     val customerName: String?,
     val totalPaise: Long,
     val paidMode: PaymentMode?,
+    val creditPaise: Long,
     val status: BillStatus,
     val lineCount: Int
 )
@@ -290,7 +299,7 @@ interface BillDao {
     suspend fun maxBillNumber(): Int?
 
     @Query(
-        "SELECT id, billNumber, billDate, createdAt, customerName, totalPaise, paidMode, status, " +
+        "SELECT id, billNumber, billDate, createdAt, customerName, totalPaise, paidMode, creditPaise, status, " +
             "(SELECT COUNT(*) FROM bill_lines WHERE billId = bills.id) AS lineCount " +
             "FROM bills WHERE billDate = :date ORDER BY billNumber DESC"
     )
@@ -298,7 +307,7 @@ interface BillDao {
 
     /** Every bill, newest first; the Bills tab's search filters these. */
     @Query(
-        "SELECT id, billNumber, billDate, createdAt, customerName, totalPaise, paidMode, status, " +
+        "SELECT id, billNumber, billDate, createdAt, customerName, totalPaise, paidMode, creditPaise, status, " +
             "(SELECT COUNT(*) FROM bill_lines WHERE billId = bills.id) AS lineCount " +
             "FROM bills ORDER BY billNumber DESC"
     )

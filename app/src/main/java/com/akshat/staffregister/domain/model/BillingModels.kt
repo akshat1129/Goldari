@@ -18,7 +18,7 @@ enum class PricingUnit {
     val needsPackLabel: Boolean get() = this == PACK
 }
 
-/** How a bill was paid (scope 9.3). Credit and Part paid arrive with the register link in Phase B4. */
+/** How money paid at the counter was paid (scope 9.3). A credit bill's unpaid part has no mode. */
 enum class PaymentMode { CASH, UPI }
 
 /** A bill is never edited; a wrong one is cancelled and kept, struck through (scope 9.4). */

@@ -97,6 +97,8 @@ class BackupRepository(
             // Kept bills lose their party link when the parties are replaced; it is put back below
             // for every party the file still holds. The bill's own copy of the name never changes.
             val keptPartyLinks = if (keepBills) dao.bills().mapNotNull { b -> b.partyId?.let { b.id to it } } else emptyList()
+            // Their credit entries are kept the same way, so a kept credit bill keeps its Credit sale.
+            val keptBillEntries = if (keepBills && !attendanceOnly) dao.registerEntries().filter { it.billId != null } else emptyList()
             if (!keepBills) {
                 dao.clearBillLines()
                 dao.clearBills()
@@ -138,6 +140,7 @@ class BackupRepository(
             } else if (!attendanceOnly) {
                 val restoredParties = snapshot.parties.map { it.id }.toSet()
                 keptPartyLinks.filter { it.second in restoredParties }.forEach { (bill, party) -> dao.setBillParty(bill, party) }
+                dao.insertRegisterEntries(keptBillEntries.filter { it.partyId in restoredParties })
             }
             val registerPart = if (attendanceOnly) {
                 "register kept (version 1 file)"

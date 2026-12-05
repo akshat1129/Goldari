@@ -62,13 +62,15 @@ import com.akshat.staffregister.domain.CatalogueItem
 import com.akshat.staffregister.domain.CatalogueRules
 import com.akshat.staffregister.domain.CategoryFilter
 import com.akshat.staffregister.ui.common.rememberOriginTracker
+import com.akshat.staffregister.ui.register.label
 
 private sealed interface NewBillDialog {
     val origin: Offset?
     data class Line(val target: LineTarget, override val origin: Offset?) : NewBillDialog
-    data class Customer(override val origin: Offset?) : NewBillDialog
+    /** [forCredit]: opened from the payment dialog's credit page, which it returns to. */
+    data class Customer(override val origin: Offset?, val forCredit: PaymentStep? = null) : NewBillDialog
     data class Discount(override val origin: Offset?) : NewBillDialog
-    data class Payment(override val origin: Offset?) : NewBillDialog
+    data class Payment(override val origin: Offset?, val step: PaymentStep = PaymentStep.CHOOSE) : NewBillDialog
 }
 
 private fun CartError.message(): String = when (this) {
@@ -278,14 +280,29 @@ fun NewBillTab(
             },
             onRemove = if (d.target.existing == null) null else ({ dialog = null; removeLine(d.target.index) })
         )
-        is NewBillDialog.Customer -> CustomerDialog(
-            current = cart.customer,
-            customers = state.customers,
-            recentIds = state.recentPartyIds,
-            origin = d.origin,
-            onDismiss = { dialog = null },
-            onPick = { dialog = null; vm.setCustomer(it) }
-        )
+        is NewBillDialog.Customer -> {
+            // Back to the credit page after choosing, so the bill can be saved straight away.
+            fun next() { dialog = d.forCredit?.let { NewBillDialog.Payment(d.origin, it) } }
+            CustomerDialog(
+                current = cart.customer,
+                customers = state.customers,
+                recentIds = state.recentPartyIds,
+                origin = d.origin,
+                onDismiss = { dialog = d.forCredit?.let { NewBillDialog.Payment(d.origin, it) } },
+                onPick = { vm.setCustomer(it); next() },
+                onAdd = { name, book ->
+                    vm.addCustomer(name, book) { ok ->
+                        if (ok) {
+                            showMessage("$name saved as a customer in the ${book.label()}", null, null)
+                            next()
+                        } else {
+                            showMessage("The customer was not saved. Check the name.", null, null)
+                        }
+                    }
+                },
+                forCredit = d.forCredit != null
+            )
+        }
         is NewBillDialog.Discount -> DiscountDialog(
             currentPaise = cart.discountPaise,
             subtotalPaise = state.totals.subtotalPaise,
@@ -296,11 +313,14 @@ fun NewBillTab(
         is NewBillDialog.Payment -> PaymentDialog(
             totalPaise = state.totals.totalPaise,
             customerLabel = cart.customer.label(),
+            creditParty = (cart.customer as? BillCustomer.Party)?.let { c -> state.customers.firstOrNull { it.id == c.partyId && !it.isArchived } },
+            startStep = d.step,
             saving = state.saving,
             origin = d.origin,
             onDismiss = { dialog = null },
-            onPay = { mode ->
-                vm.generate(mode) { saved: SavedBill? ->
+            onChooseCustomer = { step -> dialog = NewBillDialog.Customer(d.origin, forCredit = step) },
+            onPay = { payment ->
+                vm.generate(payment) { saved: SavedBill? ->
                     dialog = null
                     if (saved != null) {
                         if (vm.printerChosen) showMessage("Bill #${saved.number} saved. Printing…", null, null)

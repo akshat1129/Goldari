@@ -16,7 +16,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
@@ -25,6 +27,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,11 +54,16 @@ import com.akshat.staffregister.core.formatInr
 import com.akshat.staffregister.core.paiseToInput
 import com.akshat.staffregister.core.parseRupeesToPaise
 import com.akshat.staffregister.domain.BillCustomer
+import com.akshat.staffregister.domain.BillLabels
+import com.akshat.staffregister.domain.BillMath
+import com.akshat.staffregister.domain.BillPayment
 import com.akshat.staffregister.domain.PartyPickerLogic
+import com.akshat.staffregister.domain.PaymentError
 import com.akshat.staffregister.domain.PartySummary
 import com.akshat.staffregister.domain.model.PaymentMode
 import com.akshat.staffregister.domain.model.RegisterBook
 import com.akshat.staffregister.ui.common.GrowInDialog
+import com.akshat.staffregister.ui.register.label
 
 /** The shared dialog card. */
 @Composable
@@ -71,8 +81,9 @@ private fun DialogCard(origin: Offset?, onDismiss: () -> Unit, content: @Composa
 }
 
 /**
- * Who the bill is for (scope 9.1): Walk-in, a saved customer (search), or a name typed for this
- * bill only.
+ * Who the bill is for (scope 9.1): Walk-in, a saved customer (search), a name typed for this bill
+ * only, or a new saved customer (Main or Local register). [forCredit]: the bill is going on credit,
+ * so only a saved customer will do.
  */
 @Composable
 fun CustomerDialog(
@@ -81,33 +92,50 @@ fun CustomerDialog(
     recentIds: List<String>,
     origin: Offset?,
     onDismiss: () -> Unit,
-    onPick: (BillCustomer) -> Unit
+    onPick: (BillCustomer) -> Unit,
+    onAdd: (String, RegisterBook) -> Unit,
+    forCredit: Boolean = false
 ) {
     val cs = MaterialTheme.colorScheme
     var query by remember { mutableStateOf((current as? BillCustomer.OneOff)?.name ?: "") }
+    var adding by remember { mutableStateOf(false) }
+    var book by remember { mutableStateOf(RegisterBook.MAIN) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val suggestions = PartyPickerLogic.suggestions(customers, recentIds, query, limit = 6)
     val typed = query.trim().replace(Regex("""\s+"""), " ")
+    val sameName = customers.firstOrNull { !it.isArchived && it.name.equals(typed, ignoreCase = true) }
 
     DialogCard(origin, onDismiss) {
-        Text("Customer", style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(onClick = { onPick(BillCustomer.WalkIn) }, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.AutoMirrored.Filled.DirectionsWalk, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Walk-in (no name)")
+        Text(if (forCredit) "Who is taking credit?" else "Customer", style = MaterialTheme.typography.headlineSmall)
+        if (forCredit) {
+            Text(
+                "Credit goes in a saved customer's account. Choose one, or add a new one.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp)
+            )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
+        if (!forCredit) {
+            OutlinedButton(onClick = { onPick(BillCustomer.WalkIn) }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.AutoMirrored.Filled.DirectionsWalk, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Walk-in (no name)")
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         OutlinedTextField(
             value = query,
-            onValueChange = { query = it },
+            onValueChange = { query = it; adding = false },
             label = { Text("Name") },
-            placeholder = { Text("Search customers or type a name") },
+            placeholder = { Text(if (forCredit) "Search customers or type a new name" else "Search customers or type a name") },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { if (typed.isNotEmpty()) onPick(BillCustomer.OneOff(typed)) }),
+            keyboardActions = KeyboardActions(onDone = {
+                if (typed.isNotEmpty() && !forCredit) onPick(BillCustomer.OneOff(typed))
+            }),
             modifier = Modifier.fillMaxWidth().focusRequester(focus)
         )
         if (query.isBlank() && suggestions.isNotEmpty()) {
@@ -128,9 +156,55 @@ fun CustomerDialog(
                 }
             }
         }
-        if (typed.isNotEmpty()) {
+        if (typed.isNotEmpty() && !forCredit) {
             TextButton(onClick = { onPick(BillCustomer.OneOff(typed)) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Just this bill: \"$typed\"", modifier = Modifier.fillMaxWidth(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (typed.isNotEmpty() && !adding) {
+            TextButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.PersonAdd, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Add \"$typed\" as a new customer", modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (typed.isNotEmpty() && adding) {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = cs.surfaceContainer,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("New customer: $typed", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "Main register or Local register?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+                    )
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        RegisterBook.entries.forEachIndexed { i, b ->
+                            SegmentedButton(
+                                selected = book == b,
+                                onClick = { book = b },
+                                shape = SegmentedButtonDefaults.itemShape(i, RegisterBook.entries.size)
+                            ) { Text(if (b == RegisterBook.MAIN) "Main" else "Local") }
+                        }
+                    }
+                    if (sameName != null) {
+                        Text(
+                            "A customer named ${sameName.name} is already saved (in the list above).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.error,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { adding = false }) { Text("Back") }
+                        Spacer(Modifier.width(8.dp))
+                        Button(onClick = { onAdd(typed, book) }) { Text("Save customer") }
+                    }
+                }
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
@@ -177,36 +251,173 @@ fun DiscountDialog(currentPaise: Long, subtotalPaise: Long, origin: Offset?, onD
     }
 }
 
-/** How the bill is paid (scope 9.3). One tap saves the bill. */
+/** The payment dialog's pages. */
+enum class PaymentStep { CHOOSE, CREDIT, PART_PAID }
+
+/**
+ * How the bill is paid (scope 9.3). Cash and UPI save it at once, paid in full. Credit and Part paid
+ * need a saved customer ([creditParty]; null when the bill has none) and say which register the
+ * unpaid part goes to before saving.
+ */
 @Composable
-fun PaymentDialog(totalPaise: Long, customerLabel: String, saving: Boolean, origin: Offset?, onDismiss: () -> Unit, onPay: (PaymentMode) -> Unit) {
+fun PaymentDialog(
+    totalPaise: Long,
+    customerLabel: String,
+    creditParty: PartySummary?,
+    startStep: PaymentStep,
+    saving: Boolean,
+    origin: Offset?,
+    onDismiss: () -> Unit,
+    onChooseCustomer: (PaymentStep) -> Unit,
+    onPay: (BillPayment) -> Unit
+) {
     val cs = MaterialTheme.colorScheme
+    var step by remember { mutableStateOf(startStep) }
     DialogCard(origin, onDismiss) {
-        Text("Payment", style = MaterialTheme.typography.headlineSmall)
-        Text(customerLabel, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-        Spacer(Modifier.height(12.dp))
-        Text(formatInr(totalPaise), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { onPay(PaymentMode.CASH) }, enabled = !saving, modifier = Modifier.weight(1f).height(56.dp)) {
-                Icon(Icons.Default.Payments, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Cash")
+        when (step) {
+            PaymentStep.CHOOSE -> {
+                Text("Payment", style = MaterialTheme.typography.headlineSmall)
+                Text(customerLabel, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                Text(formatInr(totalPaise), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = { onPay(BillPayment.Full(PaymentMode.CASH)) }, enabled = !saving, modifier = Modifier.weight(1f).height(56.dp)) {
+                        Icon(Icons.Default.Payments, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Cash")
+                    }
+                    FilledTonalButton(onClick = { onPay(BillPayment.Full(PaymentMode.UPI)) }, enabled = !saving, modifier = Modifier.weight(1f).height(56.dp)) {
+                        Icon(Icons.Default.QrCode2, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("UPI")
+                    }
+                }
+                Text(
+                    "Cash and UPI save the bill as paid in full.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = { step = PaymentStep.CREDIT }, enabled = !saving, modifier = Modifier.weight(1f).height(52.dp)) {
+                        Text("Credit")
+                    }
+                    OutlinedButton(onClick = { step = PaymentStep.PART_PAID }, enabled = !saving, modifier = Modifier.weight(1f).height(52.dp)) {
+                        Text("Part paid")
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("Back") }
+                }
             }
-            FilledTonalButton(onClick = { onPay(PaymentMode.UPI) }, enabled = !saving, modifier = Modifier.weight(1f).height(56.dp)) {
-                Icon(Icons.Default.QrCode2, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("UPI")
+            PaymentStep.CREDIT, PaymentStep.PART_PAID -> {
+                val partPaid = step == PaymentStep.PART_PAID
+                Text(if (partPaid) "Part paid" else "Credit", style = MaterialTheme.typography.headlineSmall)
+                Text("Total ${formatInr(totalPaise)}", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                if (creditParty == null) {
+                    Text(BillLabels.paymentError(PaymentError.NEEDS_SAVED_CUSTOMER))
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = { onChooseCustomer(step) }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.PersonAdd, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Choose customer")
+                    }
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { step = PaymentStep.CHOOSE }) { Text("Back") }
+                    }
+                } else if (!partPaid) {
+                    CreditDestination(creditParty, totalPaise)
+                    Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { onChooseCustomer(step) }) { Text("Change customer") }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { step = PaymentStep.CHOOSE }) { Text("Back") }
+                        Spacer(Modifier.width(8.dp))
+                        Button(onClick = { onPay(BillPayment.Credit) }, enabled = !saving) { Text("Save on credit") }
+                    }
+                } else {
+                    PartPaidForm(totalPaise, creditParty, saving, onBack = { step = PaymentStep.CHOOSE }, onChangeCustomer = { onChooseCustomer(step) }, onPay = onPay)
+                }
             }
         }
-        Text(
-            "The bill is saved as paid in full.",
-            style = MaterialTheme.typography.bodySmall,
-            color = cs.onSurfaceVariant,
-            modifier = Modifier.padding(top = 12.dp)
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = onDismiss) { Text("Back") }
+    }
+}
+
+/** "On credit: ₹250. Goes on today's daily page, in Ramesh Kumar's account in the Main register." */
+@Composable
+private fun CreditDestination(party: PartySummary, creditPaise: Long) {
+    val cs = MaterialTheme.colorScheme
+    Surface(shape = MaterialTheme.shapes.large, color = cs.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = cs.onSecondaryContainer)
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text("On credit: ${formatInr(creditPaise)}", fontWeight = FontWeight.SemiBold, color = cs.onSecondaryContainer)
+                Text(
+                    "Goes on today's daily page, in ${party.name}'s account in the ${party.book.label()}.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSecondaryContainer
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun PartPaidForm(
+    totalPaise: Long,
+    party: PartySummary,
+    saving: Boolean,
+    onBack: () -> Unit,
+    onChangeCustomer: () -> Unit,
+    onPay: (BillPayment) -> Unit
+) {
+    var text by remember { mutableStateOf("") }
+    var mode by remember { mutableStateOf(PaymentMode.CASH) }
+    var showError by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val paid = parseRupeesToPaise(text)
+    val payment = BillPayment.PartPaid(paid ?: 0L, mode)
+    val error = if (paid == null) PaymentError.PAID_MISSING
+    else BillMath.paymentError(BillCustomer.Party(party.id, party.name), payment, totalPaise)
+    fun save() { if (error == null) onPay(payment) else showError = true }
+
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it; showError = false },
+        label = { Text("Paid now (₹)") },
+        singleLine = true,
+        isError = showError && error != null,
+        supportingText = { if (showError && error != null) Text(BillLabels.paymentError(error)) },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { save() }),
+        modifier = Modifier.fillMaxWidth().focusRequester(focus)
+    )
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        PaymentMode.entries.forEachIndexed { i, m ->
+            SegmentedButton(
+                selected = mode == m,
+                onClick = { mode = m },
+                shape = SegmentedButtonDefaults.itemShape(i, PaymentMode.entries.size)
+            ) { Text(BillLabels.paymentLabel(m)) }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    val rest = if (paid != null && paid in 1 until totalPaise) totalPaise - paid else totalPaise
+    CreditDestination(party, rest)
+    Text(
+        "The register gets the Credit sale for the full ${formatInr(totalPaise)} and a Payment received for the part paid.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 8.dp)
+    )
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onChangeCustomer) { Text("Change customer") }
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = onBack) { Text("Back") }
+        Spacer(Modifier.width(8.dp))
+        Button(onClick = { save() }, enabled = !saving) { Text("Save") }
     }
 }

@@ -92,3 +92,38 @@ fun sampleSnapshotWithBills(): BackupSnapshot {
     )
     return sampleSnapshotWithCatalogue().copy(bills = bills, billLines = lines)
 }
+
+/**
+ * The bills sample plus two credit bills for Sharma Stores (a Main register customer), with the
+ * register entries they made: #3, Rs 1,250 part paid (Rs 1,000 cash, Rs 250 on credit); #4, Rs 500
+ * all on credit. Phase B4, backup format 5.
+ */
+fun sampleSnapshotWithCreditBills(): BackupSnapshot {
+    val base = sampleSnapshotWithBills()
+    val bills = listOf(
+        BillEntity(
+            "b3", 3, "2026-12-06", 50L, 50L, "p1", "Sharma Stores",
+            subtotalPaise = 125_000, discountPaise = 0, roundOffPaise = 0, totalPaise = 125_000,
+            paidPaise = 100_000, paidMode = PaymentMode.CASH, creditPaise = 25_000, creditBook = RegisterBook.MAIN
+        ),
+        BillEntity(
+            "b4", 4, "2026-12-06", 51L, 51L, "p1", "Sharma Stores",
+            subtotalPaise = 50_000, discountPaise = 0, roundOffPaise = 0, totalPaise = 50_000,
+            paidPaise = 0, paidMode = null, creditPaise = 50_000, creditBook = RegisterBook.MAIN
+        )
+    )
+    val lines = listOf(
+        BillLineEntity("l4", "b3", 1, "i2", "Rice 25 kg bag", PricingUnit.PACK, "bag", 1_000, 125_000, 125_000),
+        BillLineEntity("l5", "b4", 1, "i1", "Rice (loose)", PricingUnit.KG, null, 10_000, 5_000, 50_000)
+    )
+    val entries = listOf(
+        RegisterEntryEntity("re6", "p1", null, "2026-12-06", RegisterEntryType.CREDIT_SALE, 125_000, false, "Bill #3", 50L, 50L, billId = "b3"),
+        RegisterEntryEntity("re7", "p1", null, "2026-12-06", RegisterEntryType.PAYMENT_RECEIVED, -100_000, false, "Bill #3", 51L, 51L, billId = "b3"),
+        RegisterEntryEntity("re8", "p1", null, "2026-12-06", RegisterEntryType.CREDIT_SALE, 50_000, false, "Bill #4", 52L, 52L, billId = "b4")
+    )
+    return base.copy(
+        bills = base.bills + bills,
+        billLines = base.billLines + lines,
+        registerEntries = base.registerEntries + entries
+    )
+}

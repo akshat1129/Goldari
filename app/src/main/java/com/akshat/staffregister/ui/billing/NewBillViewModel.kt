@@ -4,9 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.akshat.staffregister.AppContainer
 import com.akshat.staffregister.core.Dates
+import com.akshat.staffregister.data.repository.PartyDraft
 import com.akshat.staffregister.data.repository.SavedBill
 import com.akshat.staffregister.domain.BillCustomer
 import com.akshat.staffregister.domain.BillMath
+import com.akshat.staffregister.domain.BillPayment
 import com.akshat.staffregister.domain.BillOutputText
 import com.akshat.staffregister.domain.OutputMessage
 import com.akshat.staffregister.domain.BillTotals
@@ -19,7 +21,7 @@ import com.akshat.staffregister.domain.CatalogueSearch
 import com.akshat.staffregister.domain.CategoryFilter
 import com.akshat.staffregister.domain.PartySummary
 import com.akshat.staffregister.domain.model.PartyType
-import com.akshat.staffregister.domain.model.PaymentMode
+import com.akshat.staffregister.domain.model.RegisterBook
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +56,7 @@ data class NewBillUiState(
  */
 class NewBillViewModel(container: AppContainer) : ViewModel() {
     private val bills = container.billRepository
+    private val register = container.registerRepository
     private val output = container.billOutput
     private val outputSettings = container.billingSettings
     private val store = container.cartStore
@@ -126,6 +129,19 @@ class NewBillViewModel(container: AppContainer) : ViewModel() {
 
     fun setCustomer(customer: BillCustomer) = change { it.copy(customer = customer) }
 
+    /**
+     * Saves [name] as a new customer in [book] (scope 9.3: credit needs a saved party, or creates
+     * one) and puts them on the bill. Reports false if the name is empty.
+     */
+    fun addCustomer(name: String, book: RegisterBook, onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val clean = name.trim().replace(Regex("""\s+"""), " ")
+            val id = register.addParty(PartyDraft(clean, PartyType.CUSTOMER, book, null, null))
+            if (id != null) change { it.copy(customer = BillCustomer.Party(id, clean)) }
+            onDone(id != null)
+        }
+    }
+
     fun setDiscount(paise: Long) = change { it.copy(discountPaise = paise) }
 
     /** Empties the cart. Returns what it held, for Undo. */
@@ -137,13 +153,16 @@ class NewBillViewModel(container: AppContainer) : ViewModel() {
 
     fun restore(old: Cart) = change { old }
 
-    /** Saves the bill, paid by [mode], dated today. On success the cart is emptied. */
-    fun generate(mode: PaymentMode, onDone: (SavedBill?) -> Unit) {
+    /**
+     * Saves the bill, settled by [payment], dated today; a credit bill also writes its register
+     * entries. On success the cart is emptied.
+     */
+    fun generate(payment: BillPayment, onDone: (SavedBill?) -> Unit) {
         if (saving.value) return
         saving.value = true
         viewModelScope.launch {
             val saved = try {
-                bills.generate(cart.value, mode, Dates.today())
+                bills.generate(cart.value, payment, Dates.today())
             } finally {
                 saving.value = false
             }

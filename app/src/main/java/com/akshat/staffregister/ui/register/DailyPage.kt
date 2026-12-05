@@ -66,7 +66,7 @@ private sealed interface DailyForm {
  * Opening balances, set-offs and discounts are changed from the party's account, so tapping one opens it.
  */
 @Composable
-fun DailyPage(onOpenParty: (String) -> Unit) {
+fun DailyPage(onOpenParty: (String) -> Unit, onOpenBill: (String) -> Unit = {}) {
     val container = rememberContainer()
     val vm: DailyPageViewModel = viewModel(key = "daily-page", factory = SimpleFactory { DailyPageViewModel(container) })
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -129,7 +129,10 @@ fun DailyPage(onOpenParty: (String) -> Unit) {
                     row,
                     onClick = {
                         val e = row.entry
-                        if (e.type in ACCOUNT_ONLY && e.partyId != null) {
+                        if (e.billId != null) {
+                            // Made by a credit bill: read-only here, so it opens the bill.
+                            onOpenBill(e.billId)
+                        } else if (e.type in ACCOUNT_ONLY && e.partyId != null) {
                             onOpenParty(e.partyId)
                         } else {
                             form = DailyForm.Edit(e)
@@ -224,7 +227,9 @@ private fun DailyRow(row: DailyEntry, onClick: () -> Unit, modifier: Modifier = 
         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(row.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (e.billId != null) BillMark()
+                    Text(
                     e.type.label() +
                         // The two halves of a set-off share a name, so say which side each is.
                         (if (e.type == RegisterEntryType.SET_OFF) row.partyType?.let { " (${it.label().lowercase()} side)" } ?: "" else "") +
@@ -233,7 +238,8 @@ private fun DailyRow(row: DailyEntry, onClick: () -> Unit, modifier: Modifier = 
                     color = cs.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
-                )
+                    )
+                }
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(formatInr(abs(e.signedAmountPaise)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

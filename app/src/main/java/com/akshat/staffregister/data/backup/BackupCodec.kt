@@ -35,9 +35,11 @@ import org.json.JSONObject
  *      Older files still restore, and leave the phone's item list as it is.
  *  4 - adds bills and their lines. Phase B2. Older files still restore, and leave the
  *      phone's bills as they are.
+ *  5 - a register entry made by a credit or part-paid bill carries "billId". Phase B4.
+ *      The field is optional, so format 4 files read exactly as before.
  */
 object BackupCodec {
-    const val FORMAT_VERSION = 4
+    const val FORMAT_VERSION = 5
     const val APP_ID = "staff-register"
 
     fun encode(s: BackupSnapshot): String {
@@ -170,6 +172,7 @@ object BackupCodec {
         .put("entryDate", e.entryDate).put("type", e.type.name).put("signedAmountPaise", e.signedAmountPaise)
         .put("settledToday", e.settledToday).putOpt("note", e.note)
         .put("createdAt", e.createdAt).put("updatedAt", e.updatedAt).putOpt("pairedEntryId", e.pairedEntryId)
+        .putOpt("billId", e.billId)
 
     private fun categoryJson(c: ItemCategoryEntity) = JSONObject()
         .put("id", c.id).put("name", c.name).put("sortOrder", c.sortOrder)
@@ -237,7 +240,8 @@ object BackupCodec {
         entryDate = o.getString("entryDate"), type = RegisterEntryType.valueOf(o.getString("type")),
         signedAmountPaise = o.getLong("signedAmountPaise"), settledToday = o.getBoolean("settledToday"),
         note = o.stringOrNull("note"), createdAt = o.getLong("createdAt"), updatedAt = o.getLong("updatedAt"),
-        pairedEntryId = o.stringOrNull("pairedEntryId")
+        pairedEntryId = o.stringOrNull("pairedEntryId"),
+        billId = o.stringOrNull("billId")
     )
 
     private fun category(o: JSONObject) = ItemCategoryEntity(

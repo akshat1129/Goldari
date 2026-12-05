@@ -1,5 +1,7 @@
 package com.akshat.staffregister.ui.register
 
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -173,4 +175,15 @@ fun MeaningChip(meaning: PartyBalanceMeaning, modifier: Modifier = Modifier) {
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
         )
     }
+}
+
+/** The small bill icon on register entries made by a credit bill (scope 11); tapping the entry opens the bill. */
+@androidx.compose.runtime.Composable
+fun BillMark() {
+    androidx.compose.material3.Icon(
+        androidx.compose.material.icons.Icons.AutoMirrored.Filled.ReceiptLong,
+        contentDescription = "From a bill",
+        tint = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+        modifier = androidx.compose.ui.Modifier.padding(end = 4.dp).size(16.dp)
+    )
 }

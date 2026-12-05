@@ -244,6 +244,7 @@ fun BillScreen(billId: String, onBack: () -> Unit) {
             text = {
                 Text(
                     "The bill stays in the list, struck through, and is no longer counted in the day's total. " +
+                        (if (doc.creditPaise > 0) "Its entries in ${doc.customerName ?: "the customer"}'s register account are removed. " else "") +
                         "Bills cannot be changed: to correct one, cancel it and make a new bill."
                 )
             },

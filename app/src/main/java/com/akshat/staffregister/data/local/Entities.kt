@@ -137,7 +137,8 @@ data class PartyEntity(
     )],
     indices = [
         Index(value = ["partyId", "entryDate"]),
-        Index(value = ["entryDate"])
+        Index(value = ["entryDate"]),
+        Index(value = ["billId", "type"], unique = true)
     ]
 )
 data class RegisterEntryEntity(
@@ -152,7 +153,13 @@ data class RegisterEntryEntity(
     val createdAt: Long,
     val updatedAt: Long,
     /** For a set-off: the matching entry on the linked party's side (database version 3). */
-    val pairedEntryId: String? = null
+    val pairedEntryId: String? = null,
+    /**
+     * The credit or part-paid bill that made this entry (database version 6). Such entries are
+     * read-only in the register and are removed when the bill is cancelled. A bill makes at most
+     * one entry of each type (its Credit sale and, when part paid, its Payment received).
+     */
+    val billId: String? = null
 )
 
 // ----- Billing lateral: the item catalogue (database version 4) -----
@@ -197,8 +204,8 @@ data class ItemEntity(
  * One generated bill. Bills are never edited: a wrong one is cancelled ([status]) and kept. The
  * totals are a copy of what was printed. [customerName] is copied too (null for a walk-in), so a
  * renamed or deleted party never changes an old bill; [partyId] only links a saved party.
- * [creditPaise] and [creditBook] stay empty until credit bills arrive in Phase B4; [imagePath] is
- * filled from Phase B3.
+ * [creditPaise] is the part left on credit and [creditBook] the register it went to (Phase B4);
+ * [paidMode] is empty when nothing was paid. [imagePath] is filled from Phase B3.
  */
 @Entity(
     tableName = "bills",

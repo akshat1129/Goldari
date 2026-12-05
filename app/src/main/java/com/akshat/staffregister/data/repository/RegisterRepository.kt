@@ -30,8 +30,16 @@ data class PartyDraft(
 /**
  * What deleting a party would remove, shown before the owner confirms. [linkedName] is the linked
  * party, if any; [setOffs] is how many set-offs will also disappear from that party's history.
+ * [creditBills] is how many bills have entries in the account: while there are any, the party
+ * cannot be deleted (scope 14), only archived.
  */
-data class PartyDeletePreview(val entries: Int, val balancePaise: Long, val linkedName: String? = null, val setOffs: Int = 0)
+data class PartyDeletePreview(
+    val entries: Int,
+    val balancePaise: Long,
+    val linkedName: String? = null,
+    val setOffs: Int = 0,
+    val creditBills: Int = 0
+)
 
 /**
  * One entry as the forms make it: a saved party, or a one-off name for a deal settled the same
@@ -183,7 +191,8 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
             entries = dao.entryTypesFor(id).size,
             balancePaise = dao.partyBalance(id),
             linkedName = linked?.name,
-            setOffs = dao.setOffPartnersOf(id).size
+            setOffs = dao.setOffPartnersOf(id).size,
+            creditBills = dao.creditBillCount(id)
         )
     }
 
@@ -191,11 +200,13 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
      * Permanently removes a party and all its entries (the foreign key cascades). A link to the
      * other side is removed, and the other halves of its set-offs are deleted too, so the other
      * side's balance never keeps half a set-off. One audit line records who was deleted and their
-     * final balance. The caller saves a safety copy first.
+     * final balance. The caller saves a safety copy first. Refused (false) while any bill has
+     * entries in the account: those bills must be cancelled first, or the party archived.
      */
-    suspend fun deleteParty(id: String) {
+    suspend fun deleteParty(id: String): Boolean =
         db.withTransaction {
-            val party = dao.getParty(id) ?: return@withTransaction
+            val party = dao.getParty(id) ?: return@withTransaction false
+            if (dao.creditBillCount(id) > 0) return@withTransaction false
             val now = System.currentTimeMillis()
             val balance = dao.partyBalance(id)
             val entries = dao.entryTypesFor(id).size
@@ -209,8 +220,8 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
             }
             audit("party", id, "DELETED", describe(party.toDraft()), "final balance ${formatInr(balance)}, $entries entries", now)
             dao.deleteParty(id)
+            true
         }
-    }
 
     // ----- linked parties (owner decision 20) -----
 
@@ -334,7 +345,7 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
     /** Changes a discount's amount and note (its date and party follow its payment). Returns it as it was. */
     suspend fun updateDiscount(id: String, amountPaise: Long, note: String?): RegisterEntryEntity? = db.withTransaction {
         val old = dao.getEntry(id) ?: return@withTransaction null
-        if (old.type != RegisterEntryType.DISCOUNT || amountPaise <= 0) return@withTransaction null
+        if (old.type != RegisterEntryType.DISCOUNT || old.billId != null || amountPaise <= 0) return@withTransaction null
         val now = System.currentTimeMillis()
         val updated = old.copy(signedAmountPaise = -amountPaise, note = note?.trim()?.ifEmpty { null }, updatedAt = now)
         dao.updateEntry(updated)
@@ -354,12 +365,12 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
 
     /**
      * Saves an edited entry: party (or one-off name), type, amount, date, "settled today" and note
-     * may all change. Set-offs are edited with [updateSetOff]. Returns the entry as it was before
-     * (so it can be undone), or null if refused.
+     * may all change. Set-offs are edited with [updateSetOff]. Entries made by a bill cannot be
+     * edited. Returns the entry as it was before (so it can be undone), or null if refused.
      */
     suspend fun updateEntry(id: String, draft: EntryDraft): RegisterEntryEntity? = db.withTransaction {
         val old = dao.getEntry(id) ?: return@withTransaction null
-        if (old.type == RegisterEntryType.SET_OFF) return@withTransaction null
+        if (old.type == RegisterEntryType.SET_OFF || old.billId != null) return@withTransaction null
         val clean = draftChecked(draft) ?: return@withTransaction null
         val now = System.currentTimeMillis()
         val updated = old.copy(
@@ -426,9 +437,12 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
     /**
      * Deletes an entry; for a set-off, both halves; for a payment, the discount let go with it.
      * Returns what was deleted (so it can be restored), or an empty list if nothing was deleted.
+     * Entries made by a bill are never deleted here: cancelling the bill removes them.
      */
     suspend fun deleteEntry(id: String): List<RegisterEntryEntity> = db.withTransaction {
         val old = dao.getEntry(id) ?: return@withTransaction emptyList()
+        // A bill's entries go only when the bill is cancelled.
+        if (old.billId != null) return@withTransaction emptyList()
         val partner = if (old.type == RegisterEntryType.SET_OFF) old.pairedEntryId?.let { dao.getEntry(it) } else null
         val discounts = dao.entriesPairedTo(id).filter { it.type == RegisterEntryType.DISCOUNT }
         val all = listOfNotNull(old, partner) + discounts
@@ -493,7 +507,8 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
             (if (e.settledToday) " settled-today" else "") +
             (e.note?.let { " note=$it" } ?: "") +
             " party=${partyName ?: e.oneOffName ?: e.partyId}" +
-            (e.pairedEntryId?.let { " pair=$it" } ?: "")
+            (e.pairedEntryId?.let { " pair=$it" } ?: "") +
+            (e.billId?.let { " bill=$it" } ?: "")
 
     private suspend fun audit(type: String, id: String, action: String, before: String?, after: String?, now: Long) {
         db.auditDao().insert(

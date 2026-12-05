@@ -236,4 +236,72 @@ class BillLogicTest {
         assertFalse(BillSearch.matches(128, "Mohan", "ram"))
         assertTrue(BillSearch.matches(1, "Mohan", "  "))
     }
+
+    // ----- Phase B4: Credit and Part paid -----
+
+    private val ramesh = BillCustomer.Party("p1", "Ramesh Kumar")
+
+    @Test
+    fun creditAndPartPaidNeedASavedCustomer() {
+        assertNull(BillMath.paymentError(BillCustomer.WalkIn, BillPayment.Full(PaymentMode.CASH), 125_000))
+        assertEquals(PaymentError.NEEDS_SAVED_CUSTOMER, BillMath.paymentError(BillCustomer.WalkIn, BillPayment.Credit, 125_000))
+        assertEquals(PaymentError.NEEDS_SAVED_CUSTOMER, BillMath.paymentError(BillCustomer.OneOff("Mohan"), BillPayment.Credit, 125_000))
+        assertEquals(
+            PaymentError.NEEDS_SAVED_CUSTOMER,
+            BillMath.paymentError(BillCustomer.OneOff("Mohan"), BillPayment.PartPaid(100_000, PaymentMode.CASH), 125_000)
+        )
+        assertNull(BillMath.paymentError(ramesh, BillPayment.Credit, 125_000))
+    }
+
+    @Test
+    fun aPartPaymentIsAboveZeroAndBelowTheTotal() {
+        fun err(paid: Long) = BillMath.paymentError(ramesh, BillPayment.PartPaid(paid, PaymentMode.UPI), 125_000)
+        assertEquals(PaymentError.PAID_MISSING, err(0))
+        assertEquals(PaymentError.PAID_NOT_LESS_THAN_TOTAL, err(125_000))
+        assertEquals(PaymentError.PAID_NOT_LESS_THAN_TOTAL, err(130_000))
+        assertNull(err(100_000))
+        assertNull(err(1))
+        assertNull(err(124_999))
+    }
+
+    @Test
+    fun paymentsSplitIntoPaidNowAndOnCredit() {
+        assertEquals(125_000L to 0L, BillMath.split(BillPayment.Full(PaymentMode.CASH), 125_000))
+        assertEquals(0L to 125_000L, BillMath.split(BillPayment.Credit, 125_000))
+        assertEquals(100_000L to 25_000L, BillMath.split(BillPayment.PartPaid(100_000, PaymentMode.CASH), 125_000))
+    }
+
+    @Test
+    fun billListsSayHowEachBillWasSettled() {
+        assertEquals("Cash", BillLabels.settlement(PaymentMode.CASH, 0))
+        assertEquals("UPI", BillLabels.settlement(PaymentMode.UPI, 0))
+        assertEquals("Credit", BillLabels.settlement(null, 125_000))
+        assertEquals("Part paid (Cash)", BillLabels.settlement(PaymentMode.CASH, 25_000))
+        assertEquals("Part paid (UPI)", BillLabels.settlement(PaymentMode.UPI, 25_000))
+        assertEquals("Bill #128", BillLabels.registerNote(128))
+    }
+
+    private fun scopeDoc(paidMode: PaymentMode?, paid: Long, credit: Long): BillDoc {
+        val sugar = line(PricingUnit.KG, 4_400, 2_500, id = "s").copy(itemName = "Sugar (loose)")
+        val rice = line(PricingUnit.PACK, 115_000, 1_000, id = "r", label = "bag").copy(itemName = "Rice 25 kg bag")
+        return BillDoc(
+            number = 128, date = "2026-12-05", time = "4:32 PM", customerName = "Ramesh Kumar",
+            lines = listOf(sugar, rice), totals = BillMath.totals(listOf(sugar, rice), 1_000),
+            paidMode = paidMode, paidPaise = paid, cancelled = false, creditPaise = credit
+        )
+    }
+
+    @Test
+    fun aCreditBillSaysItIsOnCredit() {
+        val text = BillLayout.render(scopeDoc(null, 0, 125_000)) { "Fri, 5 Dec 2026" }
+        assertEquals(listOf("TOTAL     ₹1,250", "On credit: ₹1,250"), text.takeLast(2))
+        assertFalse(text.any { it.startsWith("Paid:") })
+    }
+
+    @Test
+    fun aPartPaidBillShowsBothParts() {
+        val text = BillLayout.render(scopeDoc(PaymentMode.CASH, 100_000, 25_000)) { "Fri, 5 Dec 2026" }
+        assertEquals(listOf("TOTAL     ₹1,250", "Paid: Cash ₹1,000", "On credit: ₹250"), text.takeLast(3))
+        text.forEach { assertTrue(it, it.length <= BillLayout.WIDTH_58MM) }
+    }
 }

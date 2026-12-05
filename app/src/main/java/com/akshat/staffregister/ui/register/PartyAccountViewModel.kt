@@ -239,9 +239,9 @@ class PartyAccountViewModel(container: AppContainer, private val partyId: String
         viewModelScope.launch {
             try {
                 backup.saveSafetyCopy()
-                repo.deleteParty(partyId)
+                val deleted = repo.deleteParty(partyId)
                 _deletePreview.value = null
-                onDone()
+                if (deleted) onDone() else _error.value = "Not deleted: credit bills are linked to this party. Archive it instead."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

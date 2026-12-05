@@ -46,6 +46,24 @@ data class Cart(
 
 data class BillTotals(val subtotalPaise: Long, val discountPaise: Long, val roundOffPaise: Long, val totalPaise: Long)
 
+/**
+ * How a bill is settled when it is generated (scope 9.3). Credit and Part paid need a saved
+ * customer: the unpaid part becomes a Credit sale in that customer's register (scope 11).
+ */
+sealed interface BillPayment {
+    /** Paid in full at the counter. */
+    data class Full(val mode: PaymentMode) : BillPayment
+
+    /** Nothing paid now: the whole total goes on credit. */
+    data object Credit : BillPayment
+
+    /** [paidPaise] paid now by [mode]; the rest goes on credit. */
+    data class PartPaid(val paidPaise: Long, val mode: PaymentMode) : BillPayment
+}
+
+/** Why a payment cannot be used for the bill. */
+enum class PaymentError { NEEDS_SAVED_CUSTOMER, PAID_MISSING, PAID_NOT_LESS_THAN_TOTAL }
+
 /** What the line form holds when Add is pressed. */
 data class LineInput(
     val itemId: String?,
@@ -150,6 +168,28 @@ object BillMath {
         }
     }
 
+    /**
+     * Can [payment] settle a bill of [totalPaise] for [customer]? Null when it can. Credit and Part
+     * paid need a saved customer; a part payment must be above zero and below the total.
+     */
+    fun paymentError(customer: BillCustomer, payment: BillPayment, totalPaise: Long): PaymentError? = when (payment) {
+        is BillPayment.Full -> null
+        BillPayment.Credit -> if (customer is BillCustomer.Party) null else PaymentError.NEEDS_SAVED_CUSTOMER
+        is BillPayment.PartPaid -> when {
+            customer !is BillCustomer.Party -> PaymentError.NEEDS_SAVED_CUSTOMER
+            payment.paidPaise <= 0 -> PaymentError.PAID_MISSING
+            payment.paidPaise >= totalPaise -> PaymentError.PAID_NOT_LESS_THAN_TOTAL
+            else -> null
+        }
+    }
+
+    /** Paid now and left on credit, in paise. */
+    fun split(payment: BillPayment, totalPaise: Long): Pair<Long, Long> = when (payment) {
+        is BillPayment.Full -> totalPaise to 0L
+        BillPayment.Credit -> 0L to totalPaise
+        is BillPayment.PartPaid -> payment.paidPaise to (totalPaise - payment.paidPaise)
+    }
+
     /** Can the cart be generated as a bill? Null when it can. */
     fun cartError(cart: Cart): CartError? {
         if (cart.lines.isEmpty()) return CartError.EMPTY
@@ -229,6 +269,23 @@ object BillLabels {
         PaymentMode.UPI -> "UPI"
     }
 
+    /** How a saved bill was settled, for lists: "Cash", "UPI", "Credit", "Part paid (Cash)". */
+    fun settlement(paidMode: PaymentMode?, creditPaise: Long): String = when {
+        creditPaise <= 0 -> paidMode?.let(::paymentLabel) ?: ""
+        paidMode == null -> "Credit"
+        else -> "Part paid (" + paymentLabel(paidMode) + ")"
+    }
+
+    /** The note on the register entries a credit bill makes (scope 11). */
+    fun registerNote(number: Int): String = "Bill #$number"
+
+    /** A message for a [PaymentError]. */
+    fun paymentError(error: PaymentError): String = when (error) {
+        PaymentError.NEEDS_SAVED_CUSTOMER -> "Credit needs a saved customer. Choose or add one."
+        PaymentError.PAID_MISSING -> "Enter the amount paid now."
+        PaymentError.PAID_NOT_LESS_THAN_TOTAL -> "The amount paid must be less than the total. For the full amount use Cash or UPI."
+    }
+
     /** Round-off with its sign: "+₹0.50", "-₹0.40", "₹0.00". */
     fun roundOff(paise: Long): String = if (paise > 0) "+" + formatInrExact(paise) else formatInrExact(paise)
 }
@@ -244,7 +301,9 @@ data class BillDoc(
     val totals: BillTotals,
     val paidMode: PaymentMode?,
     val paidPaise: Long,
-    val cancelled: Boolean
+    val cancelled: Boolean,
+    /** The part left on credit (Phase B4). */
+    val creditPaise: Long = 0
 )
 
 /**
@@ -276,6 +335,7 @@ object BillLayout {
         // The total in double-size letters, so it is the first thing read.
         spread("TOTAL", formatInr(t.totalPaise), width / 2).forEach { out += PrintLine(it, PrintStyle.LARGE) }
         doc.paidMode?.let { plain(wrap("Paid: " + BillLabels.paymentLabel(it) + " " + formatInr(doc.paidPaise), width)) }
+        if (doc.creditPaise > 0) plain(wrap("On credit: " + formatInr(doc.creditPaise), width))
         out += BillPrint.footer(shop, width)
         return out
     }

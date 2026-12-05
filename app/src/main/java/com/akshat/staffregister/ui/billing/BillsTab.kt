@@ -155,8 +155,8 @@ private fun BillRowCard(row: BillRow, showDate: Boolean, onClick: () -> Unit) {
                     textDecoration = strike,
                     color = if (cancelled) cs.onSurfaceVariant else cs.onSurface
                 )
-                row.paidMode?.let {
-                    Text(BillLabels.paymentLabel(it), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                BillLabels.settlement(row.paidMode, row.creditPaise).takeIf { it.isNotEmpty() }?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
             }
         }

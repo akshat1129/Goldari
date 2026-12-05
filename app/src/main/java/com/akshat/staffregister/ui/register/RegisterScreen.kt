@@ -22,6 +22,7 @@ fun RegisterScreen(
     onOpenSettings: () -> Unit,
     onOpenParty: (String) -> Unit,
     onOpenArchived: () -> Unit,
+    onOpenBill: (String) -> Unit,
     bottomBar: @Composable () -> Unit
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -44,7 +45,7 @@ fun RegisterScreen(
             )
         ) {
             when (tab) {
-                0 -> DailyPage(onOpenParty)
+                0 -> DailyPage(onOpenParty, onOpenBill)
                 1 -> PartyListPage(RegisterBook.MAIN, onOpenParty, onOpenArchived)
                 else -> PartyListPage(RegisterBook.LOCAL, onOpenParty, onOpenArchived)
             }

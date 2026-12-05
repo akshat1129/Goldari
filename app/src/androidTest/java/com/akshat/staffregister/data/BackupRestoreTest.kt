@@ -225,6 +225,40 @@ class BackupRestoreTest {
         assertEquals(3, bills.generate(Cart(lines = listOf(riceLine)), PaymentMode.CASH, "2026-12-06")!!.number)
     }
 
+    @Test fun version5BackupAndRestoreCarriesCreditBillsAndTheirEntries() = runBlocking {
+        seedPhone()
+        seedItems()
+        val bills = BillRepository(db)
+        val cart = Cart(BillCustomer.Party("p1", "Sharma Stores"), listOf(riceLine))
+        val credit = bills.generate(cart, com.akshat.staffregister.domain.BillPayment.PartPaid(10_000, PaymentMode.UPI), "2026-12-05")!!
+        val text = com.akshat.staffregister.data.backup.BackupCodec.encode(repo.createSnapshot())
+        bills.cancel(credit.id)
+
+        repo.restore(repo.parseAndValidate(text))
+        val dao = db.backupDao()
+        val linked = dao.registerEntries().filter { it.billId == credit.id }
+        assertEquals(listOf(RegisterEntryType.CREDIT_SALE, RegisterEntryType.PAYMENT_RECEIVED), linked.sortedBy { it.createdAt }.map { it.type })
+        assertEquals(BillStatus.ACTIVE, dao.bills().single { it.id == credit.id }.status)
+        assertEquals(2_700_000L + 2_000L, db.registerDao().partyBalance("p1"))
+        // Cancelling after the restore still removes them.
+        assertTrue(bills.cancel(credit.id))
+        assertEquals(2_700_000L, db.registerDao().partyBalance("p1"))
+    }
+
+    @Test fun anOlderFileKeepsTheCreditEntriesOfTheBillsItKeeps() = runBlocking {
+        seedPhone()
+        seedItems()
+        val cart = Cart(BillCustomer.Party("p1", "Sharma Stores"), listOf(riceLine))
+        val credit = BillRepository(db).generate(cart, com.akshat.staffregister.domain.BillPayment.Credit, "2026-12-05")!!
+        // A format 3 file: it replaces the register but has no bills, so the phone's bills stay.
+        repo.restore(attendanceSnapshot(version = 3).copy(parties = listOf(party), registerEntries = listOf(entry), itemCategories = listOf(category), items = listOf(rice)))
+        val dao = db.backupDao()
+        assertEquals(listOf(credit.id), dao.registerEntries().mapNotNull { it.billId })
+        assertEquals(2_700_000L + 12_000L, db.registerDao().partyBalance("p1"))
+        // And the phone's next backup still passes its checks.
+        assertTrue(com.akshat.staffregister.data.backup.BackupValidator.structuralErrors(repo.createSnapshot()).isEmpty())
+    }
+
     @Test fun snapshotOfThePhoneIncludesTheRegister() = runBlocking {
         seedPhone()
         val snapshot = repo.createSnapshot()
