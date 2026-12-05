@@ -52,6 +52,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.akshat.staffregister.core.formatInr
 import com.akshat.staffregister.core.formatInrExact
 import com.akshat.staffregister.data.repository.SavedBill
+import com.akshat.staffregister.domain.OutputAction
+import com.akshat.staffregister.domain.OutputMessage
 import com.akshat.staffregister.domain.BillCustomer
 import com.akshat.staffregister.domain.BillLabels
 import com.akshat.staffregister.domain.CartError
@@ -94,6 +96,18 @@ fun NewBillTab(
     val focusManager = LocalFocusManager.current
     var dialog by remember { mutableStateOf<NewBillDialog?>(null) }
     val cart = state.cart
+
+    /** What happened to a new bill's image and print, with View or Retry. */
+    fun showOutput(saved: SavedBill, message: OutputMessage) {
+        when (message.action) {
+            OutputAction.VIEW -> showMessage(message.text, "View") { onOpenBill(saved.id) }
+            OutputAction.RETRY_PRINT -> showMessage(message.text, "Retry") {
+                showMessage("Printing bill #${saved.number}…", null, null)
+                vm.retryPrint(saved) { showOutput(saved, it) }
+            }
+            null -> showMessage(message.text, null, null)
+        }
+    }
 
     fun removeLine(index: Int) {
         val line = vm.removeLine(index) ?: return
@@ -289,7 +303,8 @@ fun NewBillTab(
                 vm.generate(mode) { saved: SavedBill? ->
                     dialog = null
                     if (saved != null) {
-                        showMessage("Bill #${saved.number} saved", "View") { onOpenBill(saved.id) }
+                        if (vm.printerChosen) showMessage("Bill #${saved.number} saved. Printing…", null, null)
+                        vm.finishBill(saved) { showOutput(saved, it) }
                     } else {
                         showMessage("The bill was not saved. The customer may have been removed: choose again.", null, null)
                     }

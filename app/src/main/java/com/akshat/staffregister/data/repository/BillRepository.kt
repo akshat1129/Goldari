@@ -1,6 +1,7 @@
 package com.akshat.staffregister.data.repository
 
 import androidx.room.withTransaction
+import com.akshat.staffregister.core.Dates
 import com.akshat.staffregister.core.formatInr
 import com.akshat.staffregister.data.local.AuditLogEntity
 import com.akshat.staffregister.data.local.BillEntity
@@ -8,8 +9,10 @@ import com.akshat.staffregister.data.local.BillLineEntity
 import com.akshat.staffregister.data.local.BillRow
 import com.akshat.staffregister.data.local.StaffDatabase
 import com.akshat.staffregister.domain.BillCustomer
+import com.akshat.staffregister.domain.BillDoc
 import com.akshat.staffregister.domain.BillLabels
 import com.akshat.staffregister.domain.BillMath
+import com.akshat.staffregister.domain.BillTotals
 import com.akshat.staffregister.domain.Cart
 import com.akshat.staffregister.domain.CartLine
 import com.akshat.staffregister.domain.model.BillStatus
@@ -21,6 +24,19 @@ import java.util.UUID
 data class SavedBill(val id: String, val number: Int)
 
 fun BillLineEntity.toCartLine() = CartLine(itemId, itemName, pricingUnit, packLabel, ratePaise, quantityMilli, amountPaise)
+
+/** A saved bill as it is shown, saved as an image and printed. */
+fun BillEntity.toDoc(lines: List<BillLineEntity>) = BillDoc(
+    number = billNumber,
+    date = billDate,
+    time = Dates.timeOfDay(createdAt),
+    customerName = customerName,
+    lines = lines.map { it.toCartLine() },
+    totals = BillTotals(subtotalPaise, discountPaise, roundOffPaise, totalPaise),
+    paidMode = paidMode,
+    paidPaise = paidPaise,
+    cancelled = status == BillStatus.CANCELLED
+)
 
 /**
  * Bills (scope Section 9). A bill is made once from the cart and never edited; a wrong bill is
@@ -36,6 +52,12 @@ class BillRepository(private val db: StaffDatabase) {
     fun observeBill(id: String): Flow<BillEntity?> = dao.observeBill(id)
 
     fun observeLines(billId: String): Flow<List<BillLineEntity>> = dao.observeLines(billId)
+
+    suspend fun getBill(id: String): BillEntity? = dao.getBill(id)
+
+    suspend fun lines(billId: String): List<BillLineEntity> = dao.lines(billId)
+
+    suspend fun setImagePath(id: String, path: String?) = dao.setImagePath(id, path)
 
     /**
      * Saves the cart as the next bill, dated [billDate] and paid in full by [mode]. Returns null

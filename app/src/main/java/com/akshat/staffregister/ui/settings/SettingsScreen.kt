@@ -156,6 +156,18 @@ fun SettingsScreen(onBack: () -> Unit, onOpenInactive: () -> Unit) {
                 )
             }
 
+            SettingsSection("Shop details") {
+                ShopDetailsRows()
+            }
+
+            SettingsSection("Printer") {
+                PrinterRows()
+            }
+
+            SettingsSection("Bill images") {
+                BillImageRows()
+            }
+
             SettingsSection("Reminders") {
                 ListItem(
                     headlineContent = { Text("Attendance reminders") },

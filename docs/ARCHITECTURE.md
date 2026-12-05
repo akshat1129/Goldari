@@ -28,11 +28,12 @@ Everything lives under `app/src/main/java/com/akshat/staffregister/`.
 | Package | Contents |
 |---|---|
 | `core` | Dates (`YYYY-MM-DD` strings) and money (paise formatting and parsing). |
-| `domain` | Business rules: wage calculation, attendance cycles, balances, oldest-first clearing, register rules, catalogue search, bill maths and layout, PIN and reminder logic, Drive retention. |
+| `domain` | Business rules: wage calculation, attendance cycles, balances, oldest-first clearing, register rules, catalogue search, bill maths and layout, the receipt printer's ESC/POS commands, PIN and reminder logic, Drive retention. |
 | `domain/model` | Enums and small types shared by the rules (attendance status, ledger and register entry types, pricing units, payment modes). |
 | `data/local` | Room database, entities and DAOs. |
 | `data/repository` | Repositories for employees, attendance, the staff ledger, the register, the item catalogue and bills. |
-| `data/billing` | The unfinished cart, kept in app preferences so it survives the app being closed. |
+| `data/billing` | The unfinished cart, kept in app preferences so it survives the app being closed; shop details, printer and bill-image settings. |
+| `print` | Drawing a bill as a picture, saving it in the gallery, and sending it to a Bluetooth receipt printer. |
 | `data/backup` | Backup snapshot, JSON codec, validator, restore, and the Drive backup manager. |
 | `sync` | Google sign-in, Drive REST calls and the background backup worker. |
 | `security` | The optional PIN lock (salted hash, retry pause, relock after time away). |

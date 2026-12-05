@@ -270,6 +270,10 @@ interface BillDao {
     @Insert suspend fun insertLines(lines: List<BillLineEntity>)
     @Update suspend fun updateBill(bill: BillEntity)
 
+    /** Where the bill's gallery image is (Phase B3). Not a change to the bill itself, so no audit line. */
+    @Query("UPDATE bills SET imagePath = :path WHERE id = :id")
+    suspend fun setImagePath(id: String, path: String?)
+
     @Query("SELECT * FROM bills WHERE id = :id")
     suspend fun getBill(id: String): BillEntity?
 

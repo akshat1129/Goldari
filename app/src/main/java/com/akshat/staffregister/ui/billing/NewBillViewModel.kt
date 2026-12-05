@@ -7,6 +7,8 @@ import com.akshat.staffregister.core.Dates
 import com.akshat.staffregister.data.repository.SavedBill
 import com.akshat.staffregister.domain.BillCustomer
 import com.akshat.staffregister.domain.BillMath
+import com.akshat.staffregister.domain.BillOutputText
+import com.akshat.staffregister.domain.OutputMessage
 import com.akshat.staffregister.domain.BillTotals
 import com.akshat.staffregister.domain.Cart
 import com.akshat.staffregister.domain.CartError
@@ -52,6 +54,8 @@ data class NewBillUiState(
  */
 class NewBillViewModel(container: AppContainer) : ViewModel() {
     private val bills = container.billRepository
+    private val output = container.billOutput
+    private val outputSettings = container.billingSettings
     private val store = container.cartStore
     private val cart = MutableStateFlow(store.load())
     private val query = MutableStateFlow("")
@@ -146,5 +150,21 @@ class NewBillViewModel(container: AppContainer) : ViewModel() {
             if (saved != null) change { Cart() }
             onDone(saved)
         }
+    }
+
+    /** A printer is chosen, so a new bill will be printed. */
+    val printerChosen: Boolean get() = outputSettings.state.value.printer != null
+
+    /** After a bill is saved: its gallery image and its print (scope 9.1), then what to tell the owner. */
+    fun finishBill(saved: SavedBill, onResult: (OutputMessage) -> Unit) {
+        viewModelScope.launch {
+            val (print, image) = output.afterGenerate(saved.id)
+            onResult(BillOutputText.afterGenerate(saved.number, print, image))
+        }
+    }
+
+    /** Retry after a failed print. */
+    fun retryPrint(saved: SavedBill, onResult: (OutputMessage) -> Unit) {
+        viewModelScope.launch { onResult(BillOutputText.afterPrint(saved.number, output.print(saved.id))) }
     }
 }

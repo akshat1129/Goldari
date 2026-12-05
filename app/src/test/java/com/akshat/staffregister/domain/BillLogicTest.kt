@@ -202,7 +202,7 @@ class BillLogicTest {
             "Subtotal               ₹1,260.00",
             "Discount                 -₹10.00",
             "Round-off                  ₹0.00",
-            "TOTAL                     ₹1,250",
+            "TOTAL     ₹1,250",
             "Paid: Cash ₹1,250"
         )
         assertEquals(expected, text)

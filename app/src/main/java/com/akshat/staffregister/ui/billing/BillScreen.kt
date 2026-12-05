@@ -1,28 +1,36 @@
 package com.akshat.staffregister.ui.billing
 
+import android.content.Intent
+import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,68 +43,92 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.akshat.staffregister.AppContainer
-import com.akshat.staffregister.core.Dates
-import com.akshat.staffregister.data.repository.toCartLine
+import com.akshat.staffregister.data.repository.toDoc
 import com.akshat.staffregister.domain.BillDoc
-import com.akshat.staffregister.domain.BillLayout
-import com.akshat.staffregister.domain.BillTotals
-import com.akshat.staffregister.domain.model.BillStatus
+import com.akshat.staffregister.domain.BillOutputText
+import com.akshat.staffregister.domain.OutputAction
+import com.akshat.staffregister.domain.OutputMessage
 import com.akshat.staffregister.ui.common.SimpleFactory
 import com.akshat.staffregister.ui.common.rememberContainer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 
-data class BillUiState(val isLoading: Boolean = true, val doc: BillDoc? = null, val missing: Boolean = false)
+data class BillUiState(
+    val isLoading: Boolean = true,
+    val doc: BillDoc? = null,
+    /** The bill drawn exactly as it is saved in the gallery and (at printer size) printed. */
+    val picture: Bitmap? = null,
+    val missing: Boolean = false,
+    val busy: Boolean = false
+)
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class BillViewModel(container: AppContainer, private val billId: String) : ViewModel() {
     private val repo = container.billRepository
+    private val output = container.billOutput
+    private val busy = MutableStateFlow(false)
 
-    val uiState: StateFlow<BillUiState> = combine(repo.observeBill(billId), repo.observeLines(billId)) { bill, lines ->
-        if (bill == null) {
-            BillUiState(isLoading = false, missing = true)
-        } else {
-            BillUiState(
-                isLoading = false,
-                doc = BillDoc(
-                    number = bill.billNumber,
-                    date = bill.billDate,
-                    time = billTime(bill.createdAt),
-                    customerName = bill.customerName,
-                    lines = lines.map { it.toCartLine() },
-                    totals = BillTotals(bill.subtotalPaise, bill.discountPaise, bill.roundOffPaise, bill.totalPaise),
-                    paidMode = bill.paidMode,
-                    paidPaise = bill.paidPaise,
-                    cancelled = bill.status == BillStatus.CANCELLED
-                )
-            )
-        }
+    private val drawn = combine(repo.observeBill(billId), repo.observeLines(billId), container.billingSettings.state) { bill, lines, _ ->
+        bill?.toDoc(lines)
+    }.mapLatest { doc -> doc to doc?.let { output.picture(it) } }.flowOn(Dispatchers.Default)
+
+    val uiState: StateFlow<BillUiState> = combine(drawn, busy) { (doc, picture), working ->
+        if (doc == null) BillUiState(isLoading = false, missing = true)
+        else BillUiState(isLoading = false, doc = doc, picture = picture, busy = working)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BillUiState())
 
-    fun cancel(onDone: (Boolean) -> Unit) {
-        viewModelScope.launch { onDone(repo.cancel(billId)) }
+    private fun work(block: suspend () -> Unit) {
+        if (busy.value) return
+        busy.value = true
+        viewModelScope.launch { try { block() } finally { busy.value = false } }
     }
+
+    fun cancel(onDone: (Boolean) -> Unit) = work {
+        val ok = repo.cancel(billId)
+        onDone(ok)
+        if (ok) output.afterCancel(billId)
+    }
+
+    fun reprint(number: Int, onDone: (OutputMessage) -> Unit) = work {
+        onDone(BillOutputText.afterPrint(number, output.print(billId)))
+    }
+
+    fun saveImage(doc: BillDoc, onDone: (String) -> Unit) = work {
+        val result = output.saveImage(billId)
+        onDone(BillOutputText.afterSave(doc.number, result, output.placeLabel(doc.date)))
+    }
+
+    fun shareFile(onDone: (File?) -> Unit) = work { onDone(output.shareFile(billId)) }
 }
 
 /**
- * One bill, laid out as it is printed (scope 9.4 and 10.2). Bills are not edited; a wrong one is
- * cancelled from the menu and stays in the list, struck through. Reprint, Save image and Share
- * come with printing in Phase B3.
+ * One bill, drawn as it is printed (scope 9.4 and 10.2), with Reprint, Share and Save image again.
+ * Bills are not edited; a wrong one is cancelled from the menu and stays in the list, struck through.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BillScreen(billId: String, onBack: () -> Unit) {
+    val context = LocalContext.current
     val container = rememberContainer()
     val vm: BillViewModel = viewModel(key = "bill-$billId", factory = SimpleFactory { BillViewModel(container, billId) })
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -107,6 +139,24 @@ fun BillScreen(billId: String, onBack: () -> Unit) {
     var confirmCancel by remember { mutableStateOf(false) }
     val doc = state.doc
 
+    fun say(text: String, action: String? = null, onAction: (() -> Unit)? = null) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                text, actionLabel = action, withDismissAction = true,
+                duration = if (action != null) SnackbarDuration.Long else SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) onAction?.invoke()
+        }
+    }
+
+    fun reprint(d: BillDoc) {
+        say("Printing bill #${d.number}…")
+        vm.reprint(d.number) { m: OutputMessage ->
+            if (m.action == OutputAction.RETRY_PRINT) say(m.text, "Retry") { reprint(d) } else say(m.text)
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -115,14 +165,31 @@ fun BillScreen(billId: String, onBack: () -> Unit) {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                 },
                 actions = {
-                    if (doc != null && !doc.cancelled) {
+                    if (doc != null) {
+                        IconButton(onClick = { reprint(doc) }, enabled = !state.busy) {
+                            Icon(Icons.Default.Print, contentDescription = "Reprint")
+                        }
+                        IconButton(onClick = {
+                            vm.shareFile { file ->
+                                if (file == null) say("The bill could not be shared.") else shareImage(context, file, doc.number)
+                            }
+                        }, enabled = !state.busy) {
+                            Icon(Icons.Default.Share, contentDescription = "Share")
+                        }
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 DropdownMenuItem(
-                                    text = { Text("Cancel bill", color = cs.error) },
-                                    onClick = { menu = false; confirmCancel = true }
+                                    text = { Text("Save image again") },
+                                    enabled = !state.busy,
+                                    onClick = { menu = false; vm.saveImage(doc) { say(it) } }
                                 )
+                                if (!doc.cancelled) {
+                                    DropdownMenuItem(
+                                        text = { Text("Cancel bill", color = cs.error) },
+                                        onClick = { menu = false; confirmCancel = true }
+                                    )
+                                }
                             }
                         }
                     }
@@ -131,38 +198,39 @@ fun BillScreen(billId: String, onBack: () -> Unit) {
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
-        Column(
-            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            when {
-                state.missing -> Text("This bill no longer exists.", color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
-                doc != null -> {
-                    // The receipt: fixed-width lines on a paper-white card, the same lines the printer gets.
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = cs.surfaceContainerLowest,
-                        border = BorderStroke(1.dp, cs.outlineVariant),
-                        modifier = Modifier.horizontalScroll(rememberScrollState())
-                    ) {
-                        Text(
-                            BillLayout.render(doc) { Dates.compact(it) }.joinToString("\n"),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp,
-                            color = if (doc.cancelled) cs.onSurfaceVariant else cs.onSurface,
-                            softWrap = false,
-                            modifier = Modifier.padding(16.dp)
-                        )
-                    }
-                    if (doc.cancelled) {
-                        Text(
-                            "This bill was cancelled. It is kept here for the record.",
-                            color = cs.error,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                when {
+                    state.missing -> Text("This bill no longer exists.", color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
+                    doc != null -> {
+                        state.picture?.let { picture ->
+                            // The receipt as printed: white paper whatever the theme.
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                border = BorderStroke(1.dp, cs.outlineVariant),
+                                modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth()
+                            ) {
+                                Image(
+                                    bitmap = picture.asImageBitmap(),
+                                    contentDescription = "Bill #${doc.number}",
+                                    contentScale = ContentScale.FillWidth,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                        if (doc.cancelled) {
+                            Text(
+                                "This bill was cancelled. It is kept here for the record.",
+                                color = cs.error,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }
@@ -182,12 +250,21 @@ fun BillScreen(billId: String, onBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     confirmCancel = false
-                    vm.cancel { ok ->
-                        scope.launch { snackbarHostState.showSnackbar(if (ok) "Bill #${doc.number} cancelled" else "The bill could not be cancelled") }
-                    }
+                    vm.cancel { ok -> say(if (ok) "Bill #${doc.number} cancelled" else "The bill could not be cancelled") }
                 }) { Text("Cancel bill", color = cs.error) }
             },
             dismissButton = { TextButton(onClick = { confirmCancel = false }) { Text("Keep") } }
         )
     }
+}
+
+/** Opens the share sheet with the bill's picture (WhatsApp or anywhere else, scope 10.3). */
+private fun shareImage(context: android.content.Context, file: File, number: Int) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val send = Intent(Intent.ACTION_SEND)
+        .setType("image/png")
+        .putExtra(Intent.EXTRA_STREAM, uri)
+        .putExtra(Intent.EXTRA_SUBJECT, "Bill #$number")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { context.startActivity(Intent.createChooser(send, "Share bill #$number")) }
 }

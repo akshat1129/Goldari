@@ -247,31 +247,42 @@ data class BillDoc(
     val cancelled: Boolean
 )
 
-/** The bill laid out in fixed-width lines (scope 10.2), for the screen now and the printer in Phase B3. */
+/**
+ * The bill laid out in fixed-width lines (scope 10.2). The same lines are drawn on the screen, in the
+ * gallery image and on the printer, so all three always match.
+ */
 object BillLayout {
     /** Characters per line on 58 mm paper. */
     const val WIDTH_58MM = 32
 
-    fun render(doc: BillDoc, width: Int = WIDTH_58MM, dateLabel: (String) -> String): List<String> {
-        val out = mutableListOf<String>()
-        val rule = "-".repeat(width)
-        if (doc.cancelled) out += center("*** CANCELLED ***", width)
-        out += spread("Bill #${doc.number}", dateLabel(doc.date), width)
-        out += spread("Customer: " + (doc.customerName ?: "Walk-in"), doc.time, width)
-        out += rule
+    /** The bill with its styles: the shop's header and footer around it when [shop] is given. */
+    fun lines(doc: BillDoc, shop: ShopDetails?, width: Int = WIDTH_58MM, dateLabel: (String) -> String): List<PrintLine> {
+        val out = mutableListOf<PrintLine>()
+        fun plain(texts: List<String>) = texts.forEach { out += PrintLine(it) }
+        out += BillPrint.header(shop, width)
+        if (doc.cancelled) out += PrintLine(center("*** CANCELLED ***", width), PrintStyle.BOLD)
+        plain(spread("Bill #${doc.number}", dateLabel(doc.date), width))
+        plain(spread("Customer: " + (doc.customerName ?: "Walk-in"), doc.time, width))
+        out += BillPrint.rule(width)
         doc.lines.forEach { line ->
-            out += wrap(line.itemName, width)
-            out += spread("  " + BillLabels.lineDetail(line), formatInrExact(line.amountPaise), width)
+            plain(wrap(line.itemName, width))
+            plain(spread("  " + BillLabels.lineDetail(line), formatInrExact(line.amountPaise), width))
         }
-        out += rule
+        out += BillPrint.rule(width)
         val t = doc.totals
-        out += spread("Subtotal", formatInrExact(t.subtotalPaise), width)
-        if (t.discountPaise > 0) out += spread("Discount", "-" + formatInrExact(t.discountPaise), width)
-        out += spread("Round-off", BillLabels.roundOff(t.roundOffPaise), width)
-        out += spread("TOTAL", formatInr(t.totalPaise), width)
-        doc.paidMode?.let { out += "Paid: " + BillLabels.paymentLabel(it) + " " + formatInr(doc.paidPaise) }
+        plain(spread("Subtotal", formatInrExact(t.subtotalPaise), width))
+        if (t.discountPaise > 0) plain(spread("Discount", "-" + formatInrExact(t.discountPaise), width))
+        plain(spread("Round-off", BillLabels.roundOff(t.roundOffPaise), width))
+        // The total in double-size letters, so it is the first thing read.
+        spread("TOTAL", formatInr(t.totalPaise), width / 2).forEach { out += PrintLine(it, PrintStyle.LARGE) }
+        doc.paidMode?.let { plain(wrap("Paid: " + BillLabels.paymentLabel(it) + " " + formatInr(doc.paidPaise), width)) }
+        out += BillPrint.footer(shop, width)
         return out
     }
+
+    /** The same lines as plain text. */
+    fun render(doc: BillDoc, width: Int = WIDTH_58MM, shop: ShopDetails? = null, dateLabel: (String) -> String): List<String> =
+        lines(doc, shop, width, dateLabel).map { it.text }
 
     /** [left] and [right] on one line with spaces between; on two lines when they do not fit. */
     fun spread(left: String, right: String, width: Int): List<String> {

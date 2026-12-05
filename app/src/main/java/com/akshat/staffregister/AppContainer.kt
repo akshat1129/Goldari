@@ -7,6 +7,7 @@ import com.akshat.staffregister.data.backup.DriveBackupManager
 import com.akshat.staffregister.data.backup.DriveSettings
 import com.akshat.staffregister.data.local.StaffDatabase
 import com.akshat.staffregister.data.repository.AttendanceRepository
+import com.akshat.staffregister.data.billing.BillingSettings
 import com.akshat.staffregister.data.billing.CartStore
 import com.akshat.staffregister.data.repository.BillRepository
 import com.akshat.staffregister.data.repository.CatalogueRepository
@@ -14,6 +15,9 @@ import com.akshat.staffregister.data.repository.EmployeeRepository
 import com.akshat.staffregister.data.repository.LedgerRepository
 import com.akshat.staffregister.data.repository.RegisterRepository
 import com.akshat.staffregister.notifications.ReminderSettings
+import com.akshat.staffregister.print.BillGallery
+import com.akshat.staffregister.print.BillOutput
+import com.akshat.staffregister.print.BluetoothPrinter
 import com.akshat.staffregister.security.PinLock
 import com.akshat.staffregister.security.PrefsPinStore
 import com.akshat.staffregister.ui.register.RegisterSettings
@@ -32,6 +36,8 @@ class AppContainer(context: Context) {
     val catalogueRepository = CatalogueRepository(database)
     val billRepository = BillRepository(database)
     val cartStore = CartStore(context)
+    val billingSettings = BillingSettings(context)
+    val billOutput = BillOutput(context.applicationContext, billRepository, billingSettings, BluetoothPrinter(context.applicationContext), BillGallery(context.applicationContext))
     val reminderSettings = ReminderSettings(context)
     val backupSettings = BackupSettings(context)
     val backupRepository = BackupRepository(database, backupSettings, File(context.filesDir, "backups"))

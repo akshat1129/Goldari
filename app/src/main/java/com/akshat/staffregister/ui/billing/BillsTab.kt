@@ -40,14 +40,9 @@ import com.akshat.staffregister.domain.model.BillStatus
 import com.akshat.staffregister.ui.common.DateBar
 import com.akshat.staffregister.ui.common.WorkDatePickerDialog
 import com.akshat.staffregister.ui.common.dateSlide
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /** "4:32 PM" from a bill's time. */
-fun billTime(millis: Long): String =
-    Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault()))
+fun billTime(millis: Long): String = Dates.timeOfDay(millis)
 
 /** The Bills tab (scope 9.4): a date bar like the daily page, and search by customer or number. */
 @Composable

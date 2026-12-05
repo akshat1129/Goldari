@@ -7,6 +7,7 @@ import com.akshat.staffregister.data.local.PartyEntity
 import com.akshat.staffregister.data.local.StaffDatabase
 import com.akshat.staffregister.data.repository.BillRepository
 import com.akshat.staffregister.data.repository.CatalogueRepository
+import com.akshat.staffregister.data.repository.toDoc
 import com.akshat.staffregister.domain.BillCustomer
 import com.akshat.staffregister.domain.BillMath
 import com.akshat.staffregister.domain.Cart
@@ -142,6 +143,23 @@ class BillRepositoryTest {
         assertNull(lines[0].itemId)
         assertEquals("Sugar (loose)", lines[0].itemName)
         assertEquals(bagId, lines[1].itemId)
+    }
+
+    @Test fun theImageAddressIsKeptWithoutChangingTheBill() = runBlocking {
+        val saved = bills.generate(exampleCart(), PaymentMode.CASH, "2026-12-05", now = 1_000)!!
+        val before = db.billDao().getBill(saved.id)!!
+        bills.setImagePath(saved.id, "content://media/external/images/media/42")
+        val after = db.billDao().getBill(saved.id)!!
+        assertEquals("content://media/external/images/media/42", after.imagePath)
+        assertEquals(before.copy(imagePath = after.imagePath), after)
+        // Only the generate line in the audit log: the image is not a change to the bill.
+        assertEquals(1, audit().size)
+        // The printed copy of the bill comes from the saved rows.
+        val doc = after.toDoc(db.billDao().lines(saved.id))
+        assertEquals(1, doc.number)
+        assertEquals(125_000L, doc.totals.totalPaise)
+        assertEquals(listOf("Sugar (loose)", "Rice 25 kg bag"), doc.lines.map { it.itemName })
+        assertFalse(doc.cancelled)
     }
 
     @Test fun changingAnItemsPriceLeavesOldBillsAlone() = runBlocking {

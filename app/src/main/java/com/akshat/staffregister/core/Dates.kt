@@ -1,8 +1,10 @@
 package com.akshat.staffregister.core
 
 import java.time.Clock
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
@@ -10,6 +12,10 @@ import java.util.Locale
 /** Work dates are stored as "YYYY-MM-DD" strings so they never shift with time zones. */
 object Dates {
     fun today(clock: Clock = Clock.systemDefaultZone()): String = LocalDate.now(clock).toString()
+
+    /** "4:32 PM" from a timestamp, in the phone's time zone. */
+    fun timeOfDay(millis: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        Instant.ofEpochMilli(millis).atZone(zone).format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH))
 
     fun parse(workDate: String): LocalDate = LocalDate.parse(workDate)
 
