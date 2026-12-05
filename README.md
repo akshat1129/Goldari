@@ -1,0 +1,86 @@
+# Staff Register
+
+An offline-first Android app that helps a small shop replace its paper books.
+It is built around how the shop already works on paper, so nothing has to be relearned,
+and it adds only what the shop actually needs.
+
+## The idea
+
+A small shop usually keeps several paper records side by side: who came to work and what they
+are owed, which customers and suppliers owe money or are owed money, the day's larger
+transactions, and a price list in someone's head. This app brings those records into one place on
+one phone, keeps every number worked out from the underlying entries, and keeps the data safe
+with backups.
+
+The app has three parts, called *laterals*, each a tab in the bottom bar:
+
+| Lateral | What it does |
+|---|---|
+| **Attendance** | Daily attendance for staff in two halves of the day, daily wage rates that can change over time, and a running wage ledger per person (wages earned, payments and advances). |
+| **Register** | The day's page of larger transactions, and two account books of customers and suppliers. Balances are always derived from entries; bulk payments clear the oldest bills first, with the same marks the paper register uses. |
+| **Billing** | A price list of items (loose items by weight or volume, packed items by count), with categories and search. Bills, receipt printing and links to the register are being built next. |
+
+## Principles
+
+- **Offline first.** Everything works without internet. The only thing that goes online is an
+  optional backup to the owner's own Google Drive, in an area only this app can see.
+- **Paper habits first.** Screens follow the shop's existing routine. Features the shop does not
+  already use on paper are left out unless asked for.
+- **Money is exact.** Amounts are whole paise (`Long`); there is no floating-point money anywhere.
+- **Nothing is stored twice.** Balances, totals and clearing marks are calculated from entries,
+  never kept as the only copy.
+- **Data survives updates.** Every database change is an additive Room migration, tested against a
+  real older database. There is no destructive fallback.
+- **Every change is recorded.** Adds, edits, deletes and archives are written to an audit log.
+- **Backups are checked.** Backup files are validated before anything is restored, older backup
+  formats still restore, and a safety copy is taken before a restore.
+
+## Tech stack
+
+- Kotlin, Jetpack Compose (Material 3), Navigation Compose
+- Room (SQLite) with exported schemas and automatic migrations
+- MVVM: view models over plain-Kotlin domain rules and repositories
+- WorkManager for background backup; optional Google Drive (`drive.appdata`) backup
+- JUnit unit tests and instrumented (device) tests
+- Android 8.0 (API 26) and newer
+
+## Repository layout
+
+```
+.
+├── app/
+│   ├── schemas/          Room database schemas, one JSON file per version (used by migration tests)
+│   └── src/
+│       ├── main/         App source (see docs/ARCHITECTURE.md for the package layout)
+│       ├── test/         Unit tests: business rules, backup format and validation
+│       └── androidTest/  Device tests: repositories, migrations, backup and restore on a real database
+├── docs/
+│   └── ARCHITECTURE.md   How the code is organised and the rules it follows
+├── gradle/               Version catalogue and Gradle wrapper
+└── build.gradle.kts, settings.gradle.kts
+```
+
+## Building and testing
+
+Open the project in Android Studio, or use the Gradle wrapper:
+
+```bash
+./gradlew :app:assembleDebug              # build a debug APK
+./gradlew :app:testDebugUnitTest          # unit tests
+./gradlew :app:connectedDebugAndroidTest  # device tests (needs an emulator or phone)
+```
+
+Debug builds install alongside release builds (application id suffix `.debug`). Running the device
+tests reinstalls the debug app, which clears its data.
+
+Google Drive backup needs a Google Cloud OAuth client for the app's package name and signing key
+before sign-in works; everything else runs without it.
+
+## Status
+
+The app is built in small phases, each with its own tests:
+
+- **Done:** Attendance and staff wage ledger; Register (daily page, account books, settlements);
+  optional PIN lock and Drive backup; the Billing price list.
+- **Next:** bills and payments, receipt printing, linking credit bills to the Register, and a
+  visual refresh of the whole app.

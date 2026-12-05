@@ -1,0 +1,87 @@
+# Architecture
+
+How the app's code is organised, and the rules every change follows.
+
+## Layers
+
+```
+ui (Compose screens + view models)
+   │  reads state, sends actions
+   ▼
+data/repository  ──►  domain (plain Kotlin business rules)
+   │
+   ▼
+data/local (Room entities and DAOs)  ◄──  data/backup (backup file, restore, Drive)
+```
+
+- **Screens** show state and pass taps to their view model. They hold no business rules.
+- **View models** combine repository flows into one UI state and launch repository calls.
+- **Repositories** own every write. Each change is one database transaction and writes an audit
+  log row. They call the domain rules to check input before saving.
+- **Domain** code is plain Kotlin with no Android dependencies, so all business rules (wages,
+  balances, clearing, search, backup checks) are unit tested directly.
+
+## Packages
+
+Everything lives under `app/src/main/java/com/akshat/staffregister/`.
+
+| Package | Contents |
+|---|---|
+| `core` | Dates (`YYYY-MM-DD` strings) and money (paise formatting and parsing). |
+| `domain` | Business rules: wage calculation, attendance cycles, balances, oldest-first clearing, register rules, catalogue search, PIN and reminder logic, Drive retention. |
+| `domain/model` | Enums and small types shared by the rules (attendance status, ledger and register entry types, pricing units). |
+| `data/local` | Room database, entities and DAOs. |
+| `data/repository` | Repositories for employees, attendance, the staff ledger, the register and the item catalogue. |
+| `data/backup` | Backup snapshot, JSON codec, validator, restore, and the Drive backup manager. |
+| `sync` | Google sign-in, Drive REST calls and the background backup worker. |
+| `security` | The optional PIN lock (salted hash, retry pause, relock after time away). |
+| `notifications` | Attendance and backup reminders, and rescheduling them after a reboot. |
+| `ui/...` | One package per area: `attendance`, `ledger`, `register`, `billing`, `settings`, `security`, `splash`; plus `common` (shared components), `navigation` and `theme`. |
+
+The app is wired by hand in `AppContainer` (no dependency injection framework), created once in
+`StaffApp`.
+
+## Data rules
+
+- **Money** is stored as whole paise in `Long` fields. Signed amounts carry their direction (for
+  example, money owed is positive and payments are negative), so a balance is a plain sum.
+- **Dates** are local `YYYY-MM-DD` strings; timestamps are separate `Long` millisecond fields.
+- **Derived, not stored:** balances, totals, clearing marks and overdue flags are calculated from
+  entries every time.
+- **Copies on documents:** anything that a later record must not change (for example an item's
+  name and price on a bill) is copied into that record.
+
+## Database versions
+
+Schemas are exported to `app/schemas/`. Each upgrade only adds tables or columns and runs as a
+Room automatic migration. Each one is tested by building a real database of the older version
+from its exported schema, filling it with records, and opening it with the current app.
+
+| Version | Adds |
+|---|---|
+| 1 | Employees, wage rates, attendance, staff ledger, audit log |
+| 2 | Parties (customers and suppliers) and register entries |
+| 3 | Links between a customer and a supplier who are the same person; paired entries |
+| 4 | Item categories and items (the price list) |
+
+## Backup format
+
+A backup is one JSON file with a format version and record counts for every table.
+
+| Format | Holds |
+|---|---|
+| 1 | Attendance and the staff ledger |
+| 2 | Adds the register |
+| 3 | Adds the item catalogue |
+
+Older formats always restore. A file only replaces the parts it holds: restoring an older file
+leaves the newer parts on the phone (and their audit rows) as they are. Every file is validated
+before anything is changed, and a safety copy of the current data is saved first.
+
+## Testing
+
+- **Unit tests** (`app/src/test`) cover the domain rules, the backup codec and validator, and the
+  wording shown before and after a restore.
+- **Device tests** (`app/src/androidTest`) run repositories, migrations and backup/restore against
+  a real Room database on an emulator or phone.
+- New screens are also checked by hand on an emulator before a phase is finished.
