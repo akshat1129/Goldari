@@ -14,12 +14,16 @@ object BackupMessages {
                 add("• ${s.parties.size} customers and suppliers")
                 add("• ${s.registerEntries.size} register entries")
             }
+            if (s.hasCatalogue) add("• ${s.items.size} items in the price list")
         }
-        val effect = if (s.isAttendanceOnly) {
-            "This is an older backup with attendance data only. Restoring replaces the attendance and staff " +
-                "ledger on this phone. The Register is not changed."
-        } else {
-            "Restoring replaces ALL data currently on this phone."
+        val effect = when {
+            s.isAttendanceOnly ->
+                "This is an older backup with attendance data only. Restoring replaces the attendance and staff " +
+                    "ledger on this phone. The Register and the item list are not changed."
+            !s.hasCatalogue ->
+                "This backup was made before the item list existed. Restoring replaces the attendance, staff " +
+                    "ledger and Register on this phone. The item list is not changed."
+            else -> "Restoring replaces ALL data currently on this phone."
         }
         return lines.joinToString("\n") + "\n\n" + effect +
             " If you are unsure, tap Cancel and use \"Back up now\" first."
@@ -29,10 +33,16 @@ object BackupMessages {
     fun resultText(r: RestoreSummary): String {
         val main = buildString {
             append("Restored ${r.employees} employees, ${r.attendanceDays} attendance days and ${r.entries} staff payments")
-            if (r.attendanceOnly) {
-                append(". The Register was left as it was.")
-            } else {
-                append(", plus ${r.parties} customers and suppliers with ${r.registerEntries} register entries.")
+            when {
+                r.attendanceOnly -> append(". The Register and the item list were left as they were.")
+                r.catalogueKept -> append(
+                    ", plus ${r.parties} customers and suppliers with ${r.registerEntries} register entries. " +
+                        "The item list was left as it was."
+                )
+                else -> append(
+                    ", plus ${r.parties} customers and suppliers with ${r.registerEntries} register entries, " +
+                        "and ${r.items} items."
+                )
             }
         }
         val warning = if (r.wageLinkWarnings > 0) {

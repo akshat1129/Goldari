@@ -14,6 +14,8 @@ interface BackupDao {
     @Query("SELECT * FROM audit_log") suspend fun audit(): List<AuditLogEntity>
     @Query("SELECT * FROM parties") suspend fun parties(): List<PartyEntity>
     @Query("SELECT * FROM register_entries") suspend fun registerEntries(): List<RegisterEntryEntity>
+    @Query("SELECT * FROM item_categories") suspend fun itemCategories(): List<ItemCategoryEntity>
+    @Query("SELECT * FROM items") suspend fun items(): List<ItemEntity>
 
     @Insert suspend fun insertEmployees(rows: List<EmployeeEntity>)
     @Insert suspend fun insertWageRates(rows: List<WageRateEntity>)
@@ -22,6 +24,8 @@ interface BackupDao {
     @Insert suspend fun insertAudit(rows: List<AuditLogEntity>)
     @Insert suspend fun insertParties(rows: List<PartyEntity>)
     @Insert suspend fun insertRegisterEntries(rows: List<RegisterEntryEntity>)
+    @Insert suspend fun insertItemCategories(rows: List<ItemCategoryEntity>)
+    @Insert suspend fun insertItems(rows: List<ItemEntity>)
 
     @Query("DELETE FROM audit_log") suspend fun clearAudit()
     /** Clears the audit log except rows about the given entity types (used by a version 1 restore). */
@@ -33,8 +37,11 @@ interface BackupDao {
     @Query("DELETE FROM employees") suspend fun clearEmployees()
     @Query("DELETE FROM register_entries") suspend fun clearRegisterEntries()
     @Query("DELETE FROM parties") suspend fun clearParties()
+    @Query("DELETE FROM items") suspend fun clearItems()
+    @Query("DELETE FROM item_categories") suspend fun clearItemCategories()
 
     @Query("SELECT COUNT(*) FROM employees") suspend fun employeeCount(): Int
+    @Query("SELECT COUNT(*) FROM items") suspend fun itemCount(): Int
     @Query("SELECT COUNT(*) FROM attendance WHERE employeeId = :employeeId")
     suspend fun attendanceCount(employeeId: String): Int
     /** Manual payments and advances (wage credits are not counted). */

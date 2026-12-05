@@ -26,7 +26,9 @@ class BackupRepository(
             ledger = dao.ledger(),
             audit = dao.audit(),
             parties = dao.parties(),
-            registerEntries = dao.registerEntries()
+            registerEntries = dao.registerEntries(),
+            itemCategories = dao.itemCategories(),
+            items = dao.items()
         )
     }
 
@@ -73,20 +75,27 @@ class BackupRepository(
      * data is saved first. If anything fails, the transaction rolls back and nothing changes.
      *
      * A version 1 file holds attendance data only: restoring it replaces the attendance tables and
-     * leaves the register (parties, entries and their audit rows) exactly as it is.
+     * leaves the register (parties, entries and their audit rows) exactly as it is. In the same way,
+     * a file older than format 3 has no item list, so the phone's items and categories are kept.
      */
     suspend fun restore(snapshot: BackupSnapshot): RestoreSummary {
         runCatching { saveSafetyCopy() }
         val warnings = BackupValidator.wageLinkMismatches(snapshot)
         val attendanceOnly = snapshot.isAttendanceOnly
+        val keepCatalogue = !snapshot.hasCatalogue
+        // Audit rows of the parts this file does not hold stay with those parts.
+        val keptAuditTypes = (if (attendanceOnly) REGISTER_AUDIT_TYPES else emptyList()) +
+            (if (keepCatalogue) CATALOGUE_AUDIT_TYPES else emptyList())
         db.withTransaction {
             val dao = db.backupDao()
-            if (attendanceOnly) {
-                dao.clearAuditExcept(REGISTER_AUDIT_TYPES)
-            } else {
-                dao.clearAudit()
+            if (keptAuditTypes.isEmpty()) dao.clearAudit() else dao.clearAuditExcept(keptAuditTypes)
+            if (!attendanceOnly) {
                 dao.clearRegisterEntries()
                 dao.clearParties()
+            }
+            if (!keepCatalogue) {
+                dao.clearItems()
+                dao.clearItemCategories()
             }
             dao.clearLedger()
             dao.clearAttendance()
@@ -96,26 +105,33 @@ class BackupRepository(
             dao.insertWageRates(snapshot.wageRates)
             dao.insertAttendance(snapshot.attendance)
             dao.insertLedger(snapshot.ledger)
-            if (attendanceOnly) {
-                // Kept register audit rows may already use these ids, so the old rows get new ones.
+            if (keptAuditTypes.isNotEmpty()) {
+                // Kept audit rows may already use these ids, so the old rows get new ones.
                 // Nothing refers to audit ids; their order in time is kept by changedAt.
                 dao.insertAudit(snapshot.audit.map { it.copy(id = 0) })
             } else {
                 dao.insertAudit(snapshot.audit)
+            }
+            if (!attendanceOnly) {
                 dao.insertParties(snapshot.parties)
                 dao.insertRegisterEntries(snapshot.registerEntries)
+            }
+            if (!keepCatalogue) {
+                dao.insertItemCategories(snapshot.itemCategories)
+                dao.insertItems(snapshot.items)
             }
             val registerPart = if (attendanceOnly) {
                 "register kept (version 1 file)"
             } else {
                 "${snapshot.parties.size} parties, ${snapshot.registerEntries.size} register entries"
             }
+            val cataloguePart = if (keepCatalogue) "item list kept" else "${snapshot.items.size} items"
             db.auditDao().insert(
                 AuditLogEntity(
                     entityType = "backup", entityId = "restore", action = "RESTORED",
                     afterValue = "backup created ${snapshot.createdAt}: ${snapshot.employees.size} employees, " +
                         "${snapshot.attendance.size} attendance days, ${snapshot.ledger.size} ledger entries, " +
-                        registerPart,
+                        "$registerPart, $cataloguePart",
                     changedAt = System.currentTimeMillis()
                 )
             )
@@ -127,12 +143,17 @@ class BackupRepository(
             wageLinkWarnings = warnings.size,
             parties = snapshot.parties.size,
             registerEntries = snapshot.registerEntries.size,
-            attendanceOnly = attendanceOnly
+            attendanceOnly = attendanceOnly,
+            items = snapshot.items.size,
+            catalogueKept = keepCatalogue
         )
     }
 
     companion object {
         /** Audit entity types written by the register lateral (kept by a version 1 restore). */
         val REGISTER_AUDIT_TYPES = listOf("party", "register_entry")
+
+        /** Audit entity types written by the item list (kept by a restore of a file older than format 3). */
+        val CATALOGUE_AUDIT_TYPES = listOf("item", "item_category")
     }
 }

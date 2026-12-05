@@ -213,3 +213,38 @@ interface RegisterDao {
     @Query("UPDATE parties SET linkedPartyId = NULL, updatedAt = :now WHERE linkedPartyId = :partyId")
     suspend fun clearLinksTo(partyId: String, now: Long)
 }
+
+@Dao
+interface CatalogueDao {
+    @Insert suspend fun insertItem(item: ItemEntity)
+    @Update suspend fun updateItem(item: ItemEntity)
+
+    @Query("SELECT * FROM items WHERE id = :id")
+    suspend fun getItem(id: String): ItemEntity?
+
+    /** Every item, archived included; the screens filter. */
+    @Query("SELECT * FROM items ORDER BY name COLLATE NOCASE ASC")
+    fun observeItems(): Flow<List<ItemEntity>>
+
+    @Query("DELETE FROM items WHERE id = :id")
+    suspend fun deleteItem(id: String)
+
+    @Insert suspend fun insertCategory(category: ItemCategoryEntity)
+    @Update suspend fun updateCategory(category: ItemCategoryEntity)
+    @Update suspend fun updateCategories(categories: List<ItemCategoryEntity>)
+
+    @Query("SELECT * FROM item_categories WHERE id = :id")
+    suspend fun getCategory(id: String): ItemCategoryEntity?
+
+    @Query("SELECT * FROM item_categories ORDER BY sortOrder ASC, name COLLATE NOCASE ASC")
+    fun observeCategories(): Flow<List<ItemCategoryEntity>>
+
+    @Query("SELECT * FROM item_categories ORDER BY sortOrder ASC, name COLLATE NOCASE ASC")
+    suspend fun categories(): List<ItemCategoryEntity>
+
+    @Query("SELECT * FROM items WHERE categoryId = :categoryId")
+    suspend fun itemsIn(categoryId: String): List<ItemEntity>
+
+    @Query("DELETE FROM item_categories WHERE id = :id")
+    suspend fun deleteCategory(id: String)
+}

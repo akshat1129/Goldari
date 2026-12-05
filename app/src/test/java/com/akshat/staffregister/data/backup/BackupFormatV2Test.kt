@@ -21,9 +21,9 @@ class BackupFormatV2Test {
         return json.toString()
     }
 
-    @Test fun newBackupsAreWrittenAsVersion2() {
+    @Test fun newBackupsCarryTheRegisterCounts() {
         val json = JSONObject(BackupCodec.encode(sampleSnapshotWithRegister()))
-        assertEquals(2, json.getInt("formatVersion"))
+        assertEquals(BackupCodec.FORMAT_VERSION, json.getInt("formatVersion"))
         assertEquals(2, json.getJSONObject("counts").getInt("parties"))
         assertEquals(5, json.getJSONObject("counts").getInt("registerEntries"))
     }
@@ -72,7 +72,7 @@ class BackupFormatV2Test {
 
     @Test fun version1ConfirmationSaysTheRegisterIsKept() {
         val text = BackupMessages.confirmBody(BackupCodec.decode(asVersion1File(sampleSnapshot())))
-        assertTrue(text.contains("The Register is not changed"))
+        assertTrue(text.contains("The Register and the item list are not changed"))
         assertFalse(text.contains("ALL data"))
         assertFalse(text.contains("customers and suppliers"))
     }
@@ -87,7 +87,7 @@ class BackupFormatV2Test {
 
     @Test fun resultTextMatchesWhatWasRestored() {
         val v1 = BackupMessages.resultText(RestoreSummary(1, 3, 1, 0, attendanceOnly = true))
-        assertTrue(v1.contains("The Register was left as it was"))
+        assertTrue(v1.contains("The Register and the item list were left as they were"))
         val v2 = BackupMessages.resultText(RestoreSummary(1, 3, 1, 2, parties = 2, registerEntries = 5))
         assertTrue(v2.contains("2 customers and suppliers with 5 register entries"))
         assertTrue(v2.contains("2 days have a wage entry"))

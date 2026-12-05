@@ -117,4 +117,5 @@ class DriveBackupManager(
 
 /** Every record in the backup (audit rows aside): used to notice a backup that is suddenly empty. */
 val BackupSnapshot.rowCount: Int
-    get() = employees.size + wageRates.size + attendance.size + ledger.size + parties.size + registerEntries.size
+    get() = employees.size + wageRates.size + attendance.size + ledger.size + parties.size + registerEntries.size +
+        itemCategories.size + items.size

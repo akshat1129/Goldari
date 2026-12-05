@@ -1,5 +1,6 @@
 package com.akshat.staffregister.data.backup
 
+import com.akshat.staffregister.domain.CatalogueRules
 import com.akshat.staffregister.domain.WageCalculator
 import com.akshat.staffregister.domain.model.LedgerType
 import com.akshat.staffregister.domain.model.RegisterEntryType
@@ -43,6 +44,7 @@ object BackupValidator {
             errors += "a payment or advance has a non-negative amount"
         }
         errors += registerErrors(s)
+        errors += catalogueErrors(s)
         return errors
     }
 
@@ -101,6 +103,25 @@ object BackupValidator {
             }
         }
         if (!pairsOk) errors += "a set-off is not a matching pair across two parties, or a discount's payment does not match"
+        return errors
+    }
+
+    /** Checks for the item list (backup format 3). Older files have none, so pass. */
+    private fun catalogueErrors(s: BackupSnapshot): List<String> {
+        val errors = mutableListOf<String>()
+        val categoryIds = s.itemCategories.map { it.id }.toSet()
+        if (categoryIds.size != s.itemCategories.size) errors += "duplicate category ids"
+        if (s.itemCategories.any { it.name.isBlank() }) errors += "a category has no name"
+        if (s.itemCategories.map { CatalogueRules.normalizeName(it.name) }.toSet().size != s.itemCategories.size) {
+            errors += "two categories with the same name"
+        }
+        if (s.items.map { it.id }.toSet().size != s.items.size) errors += "duplicate item ids"
+        if (s.items.any { it.name.isBlank() }) errors += "an item has no name"
+        if (s.items.any { it.categoryId != null && it.categoryId !in categoryIds }) errors += "an item points to a missing category"
+        if (s.items.any { it.pricePaise <= 0 }) errors += "an item has no price"
+        if (s.items.any { it.pricingUnit.needsPackLabel == it.packLabel.isNullOrBlank() }) {
+            errors += "an item's pack label does not match how it is priced"
+        }
         return errors
     }
 

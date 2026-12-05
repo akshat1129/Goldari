@@ -7,6 +7,7 @@ import androidx.room.PrimaryKey
 import com.akshat.staffregister.domain.model.AttendanceStatus
 import com.akshat.staffregister.domain.model.LedgerType
 import com.akshat.staffregister.domain.model.PartyType
+import com.akshat.staffregister.domain.model.PricingUnit
 import com.akshat.staffregister.domain.model.RegisterBook
 import com.akshat.staffregister.domain.model.RegisterEntryType
 
@@ -150,4 +151,40 @@ data class RegisterEntryEntity(
     val updatedAt: Long,
     /** For a set-off: the matching entry on the linked party's side (database version 3). */
     val pairedEntryId: String? = null
+)
+
+// ----- Billing lateral: the item catalogue (database version 4) -----
+
+/** An owner-made category of items (Grains, Oil, Spices …). Lower sortOrder comes first. */
+@Entity(tableName = "item_categories")
+data class ItemCategoryEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val sortOrder: Int
+)
+
+/**
+ * One line of the price list. The price is for one [pricingUnit] (a pack carries a [packLabel]
+ * such as bag or tin). There is no stock quantity: this is a price list, not a stock register.
+ * Deleting a category leaves its items without one.
+ */
+@Entity(
+    tableName = "items",
+    foreignKeys = [ForeignKey(
+        entity = ItemCategoryEntity::class,
+        parentColumns = ["id"], childColumns = ["categoryId"],
+        onDelete = ForeignKey.SET_NULL
+    )],
+    indices = [Index(value = ["categoryId"])]
+)
+data class ItemEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val categoryId: String? = null,
+    val pricingUnit: PricingUnit,
+    val packLabel: String? = null,
+    val pricePaise: Long,
+    val isArchived: Boolean = false,
+    val createdAt: Long,
+    val updatedAt: Long
 )

@@ -3,6 +3,8 @@ package com.akshat.staffregister.data.backup
 import com.akshat.staffregister.data.local.AttendanceEntity
 import com.akshat.staffregister.data.local.AuditLogEntity
 import com.akshat.staffregister.data.local.EmployeeEntity
+import com.akshat.staffregister.data.local.ItemCategoryEntity
+import com.akshat.staffregister.data.local.ItemEntity
 import com.akshat.staffregister.data.local.LedgerTransactionEntity
 import com.akshat.staffregister.data.local.PartyEntity
 import com.akshat.staffregister.data.local.RegisterEntryEntity
@@ -10,6 +12,7 @@ import com.akshat.staffregister.data.local.WageRateEntity
 import com.akshat.staffregister.domain.model.AttendanceStatus
 import com.akshat.staffregister.domain.model.LedgerType
 import com.akshat.staffregister.domain.model.PartyType
+import com.akshat.staffregister.domain.model.PricingUnit
 import com.akshat.staffregister.domain.model.RegisterBook
 import com.akshat.staffregister.domain.model.RegisterEntryType
 
@@ -43,4 +46,20 @@ fun sampleSnapshotWithRegister(): BackupSnapshot {
         RegisterEntryEntity("re5", null, "Walk-in", "2026-11-04", RegisterEntryType.CREDIT_SALE, 120_000, true, null, 22L, 23L)
     )
     return sampleSnapshot().copy(parties = listOf(customer, supplier), registerEntries = entries)
+}
+
+/**
+ * The register sample plus an item list: two categories; loose rice and a bag of rice in Grains;
+ * an archived oil priced per litre; and a matchbox with no category.
+ */
+fun sampleSnapshotWithCatalogue(): BackupSnapshot {
+    val grains = ItemCategoryEntity("c1", "Grains", 0)
+    val oil = ItemCategoryEntity("c2", "Oil", 1)
+    val items = listOf(
+        ItemEntity("i1", "Rice (loose)", "c1", PricingUnit.KG, null, 4_800, false, 30L, 31L),
+        ItemEntity("i2", "Rice 25 kg bag", "c1", PricingUnit.PACK, "bag", 115_000, false, 32L, 33L),
+        ItemEntity("i3", "Mustard oil", "c2", PricingUnit.LITRE, null, 18_000, true, 34L, 35L),
+        ItemEntity("i4", "Matchbox", null, PricingUnit.PIECE, null, 200, false, 36L, 37L)
+    )
+    return sampleSnapshotWithRegister().copy(itemCategories = listOf(grains, oil), items = items)
 }

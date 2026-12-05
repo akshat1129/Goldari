@@ -14,13 +14,15 @@ import androidx.room.RoomDatabase
         LedgerTransactionEntity::class,
         AuditLogEntity::class,
         PartyEntity::class,
-        RegisterEntryEntity::class
+        RegisterEntryEntity::class,
+        ItemCategoryEntity::class,
+        ItemEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
     // Every upgrade only adds tables or columns, so the shop's existing records are kept.
     // Never add a destructive fallback here.
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)]
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)]
 )
 abstract class StaffDatabase : RoomDatabase() {
     abstract fun employeeDao(): EmployeeDao
@@ -30,6 +32,7 @@ abstract class StaffDatabase : RoomDatabase() {
     abstract fun auditDao(): AuditDao
     abstract fun backupDao(): BackupDao
     abstract fun registerDao(): RegisterDao
+    abstract fun catalogueDao(): CatalogueDao
 
     companion object {
         fun build(context: Context): StaffDatabase =

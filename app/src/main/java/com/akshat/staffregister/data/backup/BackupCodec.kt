@@ -3,6 +3,8 @@ package com.akshat.staffregister.data.backup
 import com.akshat.staffregister.data.local.AttendanceEntity
 import com.akshat.staffregister.data.local.AuditLogEntity
 import com.akshat.staffregister.data.local.EmployeeEntity
+import com.akshat.staffregister.data.local.ItemCategoryEntity
+import com.akshat.staffregister.data.local.ItemEntity
 import com.akshat.staffregister.data.local.LedgerTransactionEntity
 import com.akshat.staffregister.data.local.PartyEntity
 import com.akshat.staffregister.data.local.RegisterEntryEntity
@@ -10,6 +12,7 @@ import com.akshat.staffregister.data.local.WageRateEntity
 import com.akshat.staffregister.domain.model.AttendanceStatus
 import com.akshat.staffregister.domain.model.LedgerType
 import com.akshat.staffregister.domain.model.PartyType
+import com.akshat.staffregister.domain.model.PricingUnit
 import com.akshat.staffregister.domain.model.RegisterBook
 import com.akshat.staffregister.domain.model.RegisterEntryType
 import org.json.JSONArray
@@ -24,9 +27,11 @@ import org.json.JSONObject
  *  2 - adds the register lateral (parties, register entries). Version 1 files still restore.
  *      From Phase R2 a party may carry "linkedPartyId" and an entry "pairedEntryId" (set-offs).
  *      Both are optional, so format 2 files written before R2 read exactly as before.
+ *  3 - adds the item list of the Billing lateral (item categories, items). Phase B1.
+ *      Older files still restore, and leave the phone's item list as it is.
  */
 object BackupCodec {
-    const val FORMAT_VERSION = 2
+    const val FORMAT_VERSION = 3
     const val APP_ID = "staff-register"
 
     fun encode(s: BackupSnapshot): String {
@@ -44,6 +49,8 @@ object BackupCodec {
                 .put("audit", s.audit.size)
                 .put("parties", s.parties.size)
                 .put("registerEntries", s.registerEntries.size)
+                .put("itemCategories", s.itemCategories.size)
+                .put("items", s.items.size)
         )
         root.put("employees", JSONArray().also { a -> s.employees.forEach { a.put(employeeJson(it)) } })
         root.put("wageRates", JSONArray().also { a -> s.wageRates.forEach { a.put(wageRateJson(it)) } })
@@ -52,6 +59,8 @@ object BackupCodec {
         root.put("audit", JSONArray().also { a -> s.audit.forEach { a.put(auditJson(it)) } })
         root.put("parties", JSONArray().also { a -> s.parties.forEach { a.put(partyJson(it)) } })
         root.put("registerEntries", JSONArray().also { a -> s.registerEntries.forEach { a.put(registerEntryJson(it)) } })
+        root.put("itemCategories", JSONArray().also { a -> s.itemCategories.forEach { a.put(categoryJson(it)) } })
+        root.put("items", JSONArray().also { a -> s.items.forEach { a.put(itemJson(it)) } })
         return root.toString(2)
     }
 
@@ -80,6 +89,10 @@ object BackupCodec {
             val parties = if (version >= 2) root.getJSONArray("parties").objects().map(::party) else emptyList()
             val registerEntries =
                 if (version >= 2) root.getJSONArray("registerEntries").objects().map(::registerEntry) else emptyList()
+            // Files before version 3 have no item list; restoring them leaves the phone's list alone.
+            val itemCategories =
+                if (version >= 3) root.getJSONArray("itemCategories").objects().map(::category) else emptyList()
+            val items = if (version >= 3) root.getJSONArray("items").objects().map(::item) else emptyList()
 
             val counts = root.getJSONObject("counts")
             val countsMatch = counts.getInt("employees") == employees.size &&
@@ -88,12 +101,15 @@ object BackupCodec {
                 counts.getInt("ledger") == ledger.size &&
                 counts.getInt("audit") == audit.size &&
                 (version < 2 || (counts.getInt("parties") == parties.size &&
-                    counts.getInt("registerEntries") == registerEntries.size))
+                    counts.getInt("registerEntries") == registerEntries.size)) &&
+                (version < 3 || (counts.getInt("itemCategories") == itemCategories.size &&
+                    counts.getInt("items") == items.size))
             if (!countsMatch) throw BackupFormatException("The backup file is damaged or incomplete.")
 
             return BackupSnapshot(
                 root.getLong("createdAt"), employees, wageRates, attendance, ledger, audit,
-                parties = parties, registerEntries = registerEntries, formatVersion = version
+                parties = parties, registerEntries = registerEntries,
+                itemCategories = itemCategories, items = items, formatVersion = version
             )
         } catch (e: JSONException) {
             throw BackupFormatException("The backup file is damaged or incomplete.")
@@ -138,6 +154,14 @@ object BackupCodec {
         .put("entryDate", e.entryDate).put("type", e.type.name).put("signedAmountPaise", e.signedAmountPaise)
         .put("settledToday", e.settledToday).putOpt("note", e.note)
         .put("createdAt", e.createdAt).put("updatedAt", e.updatedAt).putOpt("pairedEntryId", e.pairedEntryId)
+
+    private fun categoryJson(c: ItemCategoryEntity) = JSONObject()
+        .put("id", c.id).put("name", c.name).put("sortOrder", c.sortOrder)
+
+    private fun itemJson(i: ItemEntity) = JSONObject()
+        .put("id", i.id).put("name", i.name).putOpt("categoryId", i.categoryId)
+        .put("pricingUnit", i.pricingUnit.name).putOpt("packLabel", i.packLabel).put("pricePaise", i.pricePaise)
+        .put("isArchived", i.isArchived).put("createdAt", i.createdAt).put("updatedAt", i.updatedAt)
 
     // ---- decoding helpers ----
     private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
@@ -184,6 +208,17 @@ object BackupCodec {
         signedAmountPaise = o.getLong("signedAmountPaise"), settledToday = o.getBoolean("settledToday"),
         note = o.stringOrNull("note"), createdAt = o.getLong("createdAt"), updatedAt = o.getLong("updatedAt"),
         pairedEntryId = o.stringOrNull("pairedEntryId")
+    )
+
+    private fun category(o: JSONObject) = ItemCategoryEntity(
+        id = o.getString("id"), name = o.getString("name"), sortOrder = o.getInt("sortOrder")
+    )
+
+    private fun item(o: JSONObject) = ItemEntity(
+        id = o.getString("id"), name = o.getString("name"), categoryId = o.stringOrNull("categoryId"),
+        pricingUnit = PricingUnit.valueOf(o.getString("pricingUnit")), packLabel = o.stringOrNull("packLabel"),
+        pricePaise = o.getLong("pricePaise"), isArchived = o.getBoolean("isArchived"),
+        createdAt = o.getLong("createdAt"), updatedAt = o.getLong("updatedAt")
     )
 
     private fun audit(o: JSONObject) = AuditLogEntity(

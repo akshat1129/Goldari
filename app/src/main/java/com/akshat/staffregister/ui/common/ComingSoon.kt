@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -15,9 +16,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
-/** A calm placeholder for a page that a later phase will fill in. */
+/** A calm placeholder for a page that a later phase will fill in, with an optional button. */
 @Composable
-fun ComingSoon(icon: ImageVector, title: String, message: String, modifier: Modifier = Modifier) {
+fun ComingSoon(
+    icon: ImageVector,
+    title: String,
+    message: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: () -> Unit = {}
+) {
     Column(
         modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
@@ -32,5 +40,8 @@ fun ComingSoon(icon: ImageVector, title: String, message: String, modifier: Modi
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 8.dp)
         )
+        if (actionLabel != null) {
+            OutlinedButton(onClick = onAction, modifier = Modifier.padding(top = 20.dp)) { Text(actionLabel) }
+        }
     }
 }

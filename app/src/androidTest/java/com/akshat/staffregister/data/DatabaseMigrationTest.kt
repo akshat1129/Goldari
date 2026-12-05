@@ -4,10 +4,13 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.akshat.staffregister.data.local.ItemCategoryEntity
+import com.akshat.staffregister.data.local.ItemEntity
 import com.akshat.staffregister.data.local.PartyEntity
 import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.local.StaffDatabase
 import com.akshat.staffregister.domain.model.PartyType
+import com.akshat.staffregister.domain.model.PricingUnit
 import com.akshat.staffregister.domain.model.RegisterBook
 import com.akshat.staffregister.domain.model.RegisterEntryType
 import kotlinx.coroutines.flow.first
@@ -46,7 +49,7 @@ class DatabaseMigrationTest {
         return JSONObject(text).getJSONObject("database")
     }
 
-    private val currentVersion = 3
+    private val currentVersion = 4
 
     /** Creates the tables, indices and Room bookkeeping of an old [version], then the shop's records. */
     private fun createDatabase(version: Int, extra: (SQLiteDatabase) -> Unit = {}) {
@@ -119,7 +122,7 @@ class DatabaseMigrationTest {
             assertEquals(1, backup.audit().size)
             assertEquals(15_000L, db.ledgerDao().getBalance("e1"))
 
-            // Upgraded (1 -> 2 -> 3) to the current schema's identity.
+            // Upgraded (1 -> 2 -> 3 -> 4) to the current schema's identity.
             assertCurrentSchema(db)
 
             // The new tables start empty and accept register data, including the foreign key.
@@ -177,6 +180,59 @@ class DatabaseMigrationTest {
             assertEquals("bill", entries[0].note)
             assertNull(entries[0].pairedEntryId)
             assertEquals("Walk-in", entries[1].oneOffName)
+        } finally {
+            db.close()
+        }
+    }
+
+    /**
+     * A phone on version 3 (Phases R2 to S1, the build before B1) keeps its linked parties and
+     * set-offs; the item list starts empty and works, and deleting a category keeps its items.
+     */
+    @Test fun upgradeFromVersion3KeepsTheRegisterAndAddsTheItemList() = runBlocking {
+        createDatabase(3) { db ->
+            db.execSQL(
+                "INSERT INTO parties (id, name, type, book, phone, note, isArchived, createdAt, updatedAt, linkedPartyId) " +
+                    "VALUES ('p1', 'Ramesh', 'CUSTOMER', 'MAIN', NULL, NULL, 0, 1, 1, 'p2')"
+            )
+            db.execSQL(
+                "INSERT INTO parties (id, name, type, book, phone, note, isArchived, createdAt, updatedAt, linkedPartyId) " +
+                    "VALUES ('p2', 'Ramesh', 'SUPPLIER', 'MAIN', NULL, NULL, 0, 1, 1, 'p1')"
+            )
+            db.execSQL(
+                "INSERT INTO register_entries (id, partyId, oneOffName, entryDate, type, signedAmountPaise, settledToday, note, createdAt, updatedAt, pairedEntryId) " +
+                    "VALUES ('re1', 'p1', NULL, '2026-12-01', 'CREDIT_SALE', 500000, 0, NULL, 2, 2, NULL)"
+            )
+            db.execSQL(
+                "INSERT INTO register_entries (id, partyId, oneOffName, entryDate, type, signedAmountPaise, settledToday, note, createdAt, updatedAt, pairedEntryId) " +
+                    "VALUES ('so1', 'p1', NULL, '2026-12-05', 'SET_OFF', -300000, 0, NULL, 3, 3, 'so2')"
+            )
+            db.execSQL(
+                "INSERT INTO register_entries (id, partyId, oneOffName, entryDate, type, signedAmountPaise, settledToday, note, createdAt, updatedAt, pairedEntryId) " +
+                    "VALUES ('so2', 'p2', NULL, '2026-12-05', 'SET_OFF', -300000, 0, NULL, 3, 3, 'so1')"
+            )
+        }
+        val db = Room.databaseBuilder(context, StaffDatabase::class.java, dbName).build()
+        try {
+            assertCurrentSchema(db)
+            assertEquals(2, db.backupDao().employees().size)
+            assertEquals(2, db.backupDao().ledger().size)
+            assertEquals("p2", db.registerDao().getParty("p1")!!.linkedPartyId)
+            assertEquals(200_000L, db.registerDao().partyBalance("p1"))
+            assertEquals("so1", db.registerDao().getEntry("so2")!!.pairedEntryId)
+
+            val backup = db.backupDao()
+            assertEquals(0, backup.itemCategories().size)
+            assertEquals(0, backup.items().size)
+            val catalogue = db.catalogueDao()
+            catalogue.insertCategory(ItemCategoryEntity("c1", "Grains", 0))
+            catalogue.insertItem(ItemEntity("i1", "Rice (loose)", "c1", PricingUnit.KG, null, 4_800, createdAt = 4, updatedAt = 4))
+            catalogue.insertItem(ItemEntity("i2", "Rice 25 kg bag", "c1", PricingUnit.PACK, "bag", 115_000, createdAt = 5, updatedAt = 5))
+            assertEquals(listOf("Rice (loose)", "Rice 25 kg bag"), catalogue.observeItems().first().map { it.name })
+            assertEquals(PricingUnit.PACK, catalogue.getItem("i2")!!.pricingUnit)
+            // The foreign key keeps items when their category goes.
+            catalogue.deleteCategory("c1")
+            assertNull(catalogue.getItem("i1")!!.categoryId)
         } finally {
             db.close()
         }

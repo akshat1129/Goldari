@@ -8,10 +8,13 @@ import com.akshat.staffregister.data.backup.BackupSettings
 import com.akshat.staffregister.data.backup.BackupSnapshot
 import com.akshat.staffregister.data.local.AuditLogEntity
 import com.akshat.staffregister.data.local.EmployeeEntity
+import com.akshat.staffregister.data.local.ItemCategoryEntity
+import com.akshat.staffregister.data.local.ItemEntity
 import com.akshat.staffregister.data.local.PartyEntity
 import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.local.StaffDatabase
 import com.akshat.staffregister.domain.model.PartyType
+import com.akshat.staffregister.domain.model.PricingUnit
 import com.akshat.staffregister.domain.model.RegisterBook
 import com.akshat.staffregister.domain.model.RegisterEntryType
 import kotlinx.coroutines.runBlocking
@@ -97,12 +100,73 @@ class BackupRestoreTest {
         assertFalse(dao.audit().any { it.entityType == "party" })
     }
 
+    private val category = ItemCategoryEntity("c1", "Grains", 0)
+    private val rice = ItemEntity("i1", "Rice (loose)", "c1", PricingUnit.KG, null, 4_800, createdAt = 4, updatedAt = 4)
+
+    /** The phone also holds an item list with its audit rows (Phase B1). */
+    private fun seedItems() = runBlocking {
+        db.catalogueDao().insertCategory(category)
+        db.catalogueDao().insertItem(rice)
+        db.auditDao().insert(AuditLogEntity(entityType = "item", entityId = "i1", action = "ADDED", changedAt = 5))
+        db.auditDao().insert(AuditLogEntity(entityType = "item_category", entityId = "c1", action = "ADDED", changedAt = 6))
+    }
+
+    @Test fun version2RestoreReplacesTheRegisterButKeepsTheItemList() = runBlocking {
+        seedPhone()
+        seedItems()
+        val newParty = party.copy(id = "p2", name = "Gupta Oils", type = PartyType.SUPPLIER)
+        val summary = repo.restore(attendanceSnapshot(version = 2).copy(parties = listOf(newParty)))
+
+        val dao = db.backupDao()
+        assertTrue(summary.catalogueKept)
+        assertFalse(summary.attendanceOnly)
+        assertEquals(listOf(newParty), dao.parties())
+        assertEquals(listOf(category), dao.itemCategories())
+        assertEquals(listOf(rice), dao.items())
+        val audit = dao.audit()
+        assertEquals("item audit rows kept", 2, audit.count { it.entityType == "item" || it.entityType == "item_category" })
+        assertFalse("register audit rows replaced", audit.any { it.entityType == "party" })
+        assertTrue("backup's audit row restored", audit.any { it.entityId == "a1" })
+    }
+
+    @Test fun version1RestoreKeepsTheRegisterAndTheItemList() = runBlocking {
+        seedPhone()
+        seedItems()
+        val summary = repo.restore(attendanceSnapshot(version = 1))
+        val dao = db.backupDao()
+        assertTrue(summary.attendanceOnly)
+        assertTrue(summary.catalogueKept)
+        assertEquals(listOf(party), dao.parties())
+        assertEquals(listOf(rice), dao.items())
+        val types = dao.audit().map { it.entityType }
+        assertTrue(types.contains("party") && types.contains("item") && types.contains("item_category"))
+    }
+
+    @Test fun version3BackupAndRestoreCarriesTheItemList() = runBlocking {
+        seedPhone()
+        seedItems()
+        val text = com.akshat.staffregister.data.backup.BackupCodec.encode(repo.createSnapshot())
+
+        // The list changes after the backup; restoring puts it back as it was.
+        val catalogue = com.akshat.staffregister.data.repository.CatalogueRepository(db)
+        catalogue.addItem(com.akshat.staffregister.domain.ItemDraft("Jeera", null, PricingUnit.HUNDRED_GRAM, null, 6_000))
+        catalogue.deleteCategory("c1")
+
+        val summary = repo.restore(repo.parseAndValidate(text))
+        val dao = db.backupDao()
+        assertFalse(summary.catalogueKept)
+        assertEquals(1, summary.items)
+        assertEquals(listOf(category), dao.itemCategories())
+        assertEquals(listOf(rice), dao.items())
+        assertEquals(listOf(party), dao.parties())
+    }
+
     @Test fun snapshotOfThePhoneIncludesTheRegister() = runBlocking {
         seedPhone()
         val snapshot = repo.createSnapshot()
         assertEquals(listOf(party), snapshot.parties)
         assertEquals(listOf(entry), snapshot.registerEntries)
-        assertEquals(2, snapshot.formatVersion)
+        assertEquals(3, snapshot.formatVersion)
     }
 
     /** Phase R2: a linked customer and supplier with a set-off go through a backup and restore intact. */
