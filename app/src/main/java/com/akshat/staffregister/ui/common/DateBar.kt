@@ -20,15 +20,15 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.akshat.staffregister.core.Dates
 
 /** Previous day / the date (tap to pick one) / next day. Shared by the attendance register and the daily page. */
@@ -41,7 +41,7 @@ fun DateBar(
     onPick: () -> Unit
 ) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onPrev) {
+        IconButton(onClick = onPrev, colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary)) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous day")
         }
         TextButton(onClick = onPick, modifier = Modifier.weight(1f)) {
@@ -57,11 +57,16 @@ fun DateBar(
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }
-        IconButton(onClick = onNext, enabled = canGoNext) {
+        IconButton(
+            onClick = onNext,
+            enabled = canGoNext,
+            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary)
+        ) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next day")
         }
     }

@@ -17,8 +17,6 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -39,6 +37,8 @@ import com.akshat.staffregister.ui.billing.BillScreen
 import com.akshat.staffregister.ui.billing.BillingScreen
 import com.akshat.staffregister.ui.billing.ItemsScreen
 import com.akshat.staffregister.ui.common.LateralTopBar
+import com.akshat.staffregister.ui.common.LedgerNavBar
+import com.akshat.staffregister.ui.common.LedgerNavItem
 import com.akshat.staffregister.ui.common.LocalTransitionOrigin
 import com.akshat.staffregister.ui.common.TransitionOriginHolder
 import com.akshat.staffregister.ui.common.horizontalSwipe
@@ -169,24 +169,24 @@ fun StaffNavHost(showPermissionPrompt: Boolean = true) {
     }
 
     val bottomBar: @Composable () -> Unit = {
-        NavigationBar {
-            NavigationBarItem(
+        LedgerNavBar {
+            LedgerNavItem(
                 selected = current == Routes.ATTENDANCE || current == Routes.LEDGER,
                 onClick = { if (current != Routes.ATTENDANCE && current != Routes.LEDGER) nav.navigateTopLevel(Routes.ATTENDANCE) },
                 icon = { Icon(Icons.Default.EventAvailable, contentDescription = null) },
-                label = { Text("Attendance") }
+                label = "Attendance"
             )
-            NavigationBarItem(
+            LedgerNavItem(
                 selected = current == Routes.REGISTER,
                 onClick = { nav.navigateTopLevel(Routes.REGISTER) },
                 icon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null) },
-                label = { Text("Register") }
+                label = "Register"
             )
-            NavigationBarItem(
+            LedgerNavItem(
                 selected = current == Routes.BILLING,
                 onClick = { nav.navigateTopLevel(Routes.BILLING) },
                 icon = { Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null) },
-                label = { Text("Billing") }
+                label = "Billing"
             )
         }
     }

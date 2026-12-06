@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+: the system's launch screen is ledger red, so it runs straight into the entrance. -->
+    <style name="Theme.StaffRegister" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:windowSplashScreenBackground">#FF7F1D1D</item>
+    </style>
+</resources>

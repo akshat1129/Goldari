@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.akshat.staffregister.core.Dates
 import com.akshat.staffregister.core.formatInr
 import com.akshat.staffregister.data.local.AuditLogEntity
+import com.akshat.staffregister.data.local.LatestEntryRow
 import com.akshat.staffregister.data.local.PartyEntity
 import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.local.StaffDatabase
@@ -16,6 +17,7 @@ import com.akshat.staffregister.domain.model.RegisterBook
 import com.akshat.staffregister.domain.model.RegisterEntryType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import java.util.UUID
 
 /** The editable details of a party (the form's fields). */
@@ -88,6 +90,10 @@ class RegisterRepository(private val db: StaffDatabase, private val today: () ->
 
     /** Every entry of a book's active parties, in register order. */
     fun observeEntriesInBook(book: RegisterBook): Flow<List<RegisterEntryEntity>> = dao.observeEntriesInBook(book)
+
+    /** Each active party's latest entry in one book, keyed by party. */
+    fun observeLatestEntries(book: RegisterBook): Flow<Map<String, LatestEntryRow>> =
+        dao.observeLatestEntries(book).map { rows -> rows.associateBy { it.partyId } }
 
     /** Parties most recently written to, newest first. */
     fun observeRecentPartyIds(): Flow<List<String>> = dao.observeRecentPartyIds()

@@ -1,6 +1,22 @@
 package com.akshat.staffregister.ui.register
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import com.akshat.staffregister.domain.PartyBalanceMeaning
+import com.akshat.staffregister.ui.common.LedgerRule
+import com.akshat.staffregister.ui.theme.LocalLedgerColors
+import com.akshat.staffregister.ui.theme.MoneyStyle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -21,15 +37,15 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
+import com.akshat.staffregister.ui.common.ExtendedFloatingActionButton
+import com.akshat.staffregister.ui.common.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.akshat.staffregister.ui.common.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.akshat.staffregister.ui.common.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,9 +85,32 @@ fun PartyListPage(book: RegisterBook, onOpenParty: (String) -> Unit, onOpenArchi
     var showAdd by remember { mutableStateOf(false) }
     val addTracker = rememberOriginTracker()
     val cs = MaterialTheme.colorScheme
+    val lc = LocalLedgerColors.current
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = cs.surfaceContainer,
+                    border = BorderStroke(1.dp, cs.outlineVariant),
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp)
+                ) {
+                    Row(Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+                        TotalColumn("To receive", state.totals.toReceivePaise, masked, lc.moneyIn, Modifier.weight(1f))
+                        VerticalDivider(color = cs.outlineVariant)
+                        TotalColumn("To pay", state.totals.toPayPaise, masked, lc.moneyOut, Modifier.weight(1f))
+                        IconButton(onClick = vm::toggleTotalsMasked) {
+                            Icon(
+                                if (masked) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (masked) "Show totals" else "Hide totals",
+                                tint = cs.primary
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                    }
+                }
+            }
             item {
                 OutlinedTextField(
                     value = state.query,
@@ -84,13 +123,18 @@ fun PartyListPage(book: RegisterBook, onOpenParty: (String) -> Unit, onOpenArchi
                         }
                     },
                     singleLine = true,
-                    shape = MaterialTheme.shapes.extraLarge,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                    shape = RoundedCornerShape(24.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        unfocusedContainerColor = cs.surfaceContainer,
+                        focusedContainerColor = cs.surfaceContainer,
+                        unfocusedBorderColor = cs.outlineVariant
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
                 )
             }
             item {
                 Row(
-                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -103,29 +147,6 @@ fun PartyListPage(book: RegisterBook, onOpenParty: (String) -> Unit, onOpenArchi
                         label = { Text(if (state.sort == PartySort.NAME) "Sort: Name" else "Sort: Balance") },
                         leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null) }
                     )
-                }
-            }
-            item {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = cs.surfaceContainer,
-                    border = BorderStroke(1.dp, cs.outlineVariant),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Row(
-                        Modifier.padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TotalColumn("To receive", state.totals.toReceivePaise, masked, Modifier.weight(1f))
-                        TotalColumn("To pay", state.totals.toPayPaise, masked, Modifier.weight(1f))
-                        IconButton(onClick = vm::toggleTotalsMasked) {
-                            Icon(
-                                if (masked) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = if (masked) "Show totals" else "Hide totals",
-                                tint = cs.onSurfaceVariant
-                            )
-                        }
-                    }
                 }
             }
             if (!state.isLoading && state.rows.isEmpty()) {
@@ -143,7 +164,13 @@ fun PartyListPage(book: RegisterBook, onOpenParty: (String) -> Unit, onOpenArchi
                 }
             }
             items(state.rows, key = { it.id }) { row ->
-                PartyRow(row, onClick = { onOpenParty(row.id) }, modifier = Modifier.animateItem(), overdue = row.id in state.overdueIds)
+                PartyRow(
+                    row,
+                    onClick = { onOpenParty(row.id) },
+                    modifier = Modifier.animateItem(),
+                    overdue = row.id in state.overdueIds,
+                    activity = state.lastActivity[row.id]
+                )
             }
             if (state.archivedCount > 0) {
                 item {
@@ -180,48 +207,65 @@ fun PartyListPage(book: RegisterBook, onOpenParty: (String) -> Unit, onOpenArchi
 
 /** One total on the card. When [masked], the amount is replaced by [RegisterSettings.MASKED_AMOUNT]. */
 @Composable
-private fun TotalColumn(label: String, paise: Long, masked: Boolean, modifier: Modifier) {
-    Column(modifier) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun TotalColumn(label: String, paise: Long, masked: Boolean, color: Color, modifier: Modifier) {
+    Column(modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(label.uppercase(), style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         Crossfade(targetState = masked, label = "total-mask") { hide ->
             if (hide) {
                 Text(
                     RegisterSettings.MASKED_AMOUNT,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MoneyStyle.copy(fontSize = 26.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
                 )
             } else {
-                AnimatedAmountText(paise, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                AnimatedAmountText(paise, style = MaterialTheme.typography.headlineMedium.copy(fontSize = 26.sp), color = color)
             }
         }
     }
 }
 
 /**
- * One party as a card: name, type and phone, the balance and what it means. A Local party with an
- * overdue sale is highlighted and says so in words.
+ * One party as a ruled ledger row: name, then its type and what happened last (Phase U1), and on
+ * the right the balance in colour with what it means in words. A Local party with an overdue sale
+ * is highlighted and says so in words.
  */
 @Composable
-fun PartyRow(row: PartySummary, onClick: () -> Unit, modifier: Modifier = Modifier, showBook: Boolean = false, overdue: Boolean = false) {
+fun PartyRow(
+    row: PartySummary,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showBook: Boolean = false,
+    overdue: Boolean = false,
+    activity: String? = null
+) {
     val cs = MaterialTheme.colorScheme
+    val lc = LocalLedgerColors.current
     val tracker = rememberOriginTracker()
-    Surface(
-        onClick = { tracker.mark(); onClick() },
-        shape = MaterialTheme.shapes.large,
-        color = if (overdue) cs.errorContainer.copy(alpha = 0.45f) else cs.surfaceContainer,
-        border = BorderStroke(1.dp, if (overdue) cs.error.copy(alpha = 0.5f) else cs.outlineVariant),
-        modifier = modifier.then(tracker.modifier).fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+    val meaning = RegisterBalances.meaning(row.type, row.balancePaise)
+    Column(
+        modifier
+            .then(tracker.modifier)
+            .fillMaxWidth()
+            .background(if (overdue) cs.errorContainer.copy(alpha = 0.45f) else Color.Transparent)
+            .clickable { tracker.mark(); onClick() }
     ) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(row.name, style = MaterialTheme.typography.titleMedium)
+                Text(row.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val details = listOfNotNull(
                     row.type.label(),
                     if (showBook) row.book.label() else null,
-                    row.phone
+                    activity ?: row.phone
                 ).joinToString(" · ")
-                Text(details, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Text(
+                    details,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
                 if (overdue) {
                     Text(
                         "Overdue: a sale not cleared in ${Clearing.OVERDUE_AFTER_DAYS} days",
@@ -231,10 +275,21 @@ fun PartyRow(row: PartySummary, onClick: () -> Unit, modifier: Modifier = Modifi
                     )
                 }
             }
+            Spacer(Modifier.width(12.dp))
             Column(horizontalAlignment = Alignment.End) {
-                AnimatedAmountText(abs(row.balancePaise), style = MaterialTheme.typography.titleLarge)
-                MeaningChip(RegisterBalances.meaning(row.type, row.balancePaise), Modifier.padding(top = 4.dp))
+                AnimatedAmountText(
+                    abs(row.balancePaise),
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+                    color = when (meaning) {
+                        PartyBalanceMeaning.TO_RECEIVE -> lc.moneyIn
+                        PartyBalanceMeaning.TO_PAY -> lc.moneyOut
+                        PartyBalanceMeaning.ADVANCE -> cs.secondary
+                        PartyBalanceMeaning.SETTLED -> cs.onSurfaceVariant
+                    }
+                )
+                Text(meaning.label(), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, maxLines = 1)
             }
         }
+        LedgerRule()
     }
 }

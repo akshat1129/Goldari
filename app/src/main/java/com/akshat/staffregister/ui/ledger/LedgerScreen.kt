@@ -20,6 +20,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import com.akshat.staffregister.ui.common.LedgerRule
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -64,25 +68,19 @@ fun LedgerScreen(
     }
 }
 
-/** One employee as a card: name, balance meaning chip, and the cumulative balance. */
+/** One employee as a ruled ledger row: name, what the balance means, and the running balance. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LedgerListItem(row: LedgerRow, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme
     val tracker = rememberOriginTracker()
-    Surface(
-        onClick = { tracker.mark(); onClick() },
-        shape = MaterialTheme.shapes.large,
-        color = cs.surfaceContainer,
-        border = BorderStroke(1.dp, cs.outlineVariant),
-        modifier = modifier.then(tracker.modifier).fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-    ) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier.then(tracker.modifier).fillMaxWidth().clickable { tracker.mark(); onClick() }) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(row.name, style = MaterialTheme.typography.titleMedium)
+                Text(row.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 BalanceChip(BalanceCalculator.meaning(row.balancePaise), Modifier.padding(top = 6.dp))
             }
-            AnimatedAmountText(row.balancePaise, style = MaterialTheme.typography.titleLarge)
+            AnimatedAmountText(row.balancePaise, style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp))
         }
+        LedgerRule()
     }
 }

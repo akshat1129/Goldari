@@ -36,6 +36,37 @@ class AttendanceRepository(private val db: StaffDatabase) {
     }
 
     /**
+     * "All present" (Phase U1): marks Present every half of these employees that is not marked yet
+     * on this date. Halves already marked (Present or Absent) are left as they are. All in one
+     * transaction; returns the halves that changed so the screen can offer Undo.
+     */
+    suspend fun markUnmarkedPresent(employeeIds: List<String>, workDate: String): List<Pair<String, Half>> =
+        db.withTransaction {
+            val changed = mutableListOf<Pair<String, Half>>()
+            for (id in employeeIds) {
+                val existing = db.attendanceDao().find(id, workDate)
+                for (half in Half.entries) {
+                    val old = when (half) {
+                        Half.FIRST -> existing?.firstHalf
+                        Half.SECOND -> existing?.secondHalf
+                    }
+                    if (old == null) {
+                        setStatus(id, workDate, half, AttendanceStatus.PRESENT)
+                        changed += id to half
+                    }
+                }
+            }
+            changed
+        }
+
+    /** Undo of [markUnmarkedPresent]: clears exactly the halves it marked. */
+    suspend fun clearHalves(halves: List<Pair<String, Half>>, workDate: String) {
+        db.withTransaction {
+            for ((id, half) in halves) setStatus(id, workDate, half, null)
+        }
+    }
+
+    /**
      * Sets (or clears, with null) one half for one employee on one date.
      * Attendance and its linked wage credit change together in one database transaction.
      */

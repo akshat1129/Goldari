@@ -72,12 +72,11 @@ class MainActivity : ComponentActivity() {
             DisposableEffect(dark) {
                 window.setBackgroundDrawable(ColorDrawable(windowColor(dark)))
                 enableEdgeToEdge(
-                    statusBarStyle = SystemBarStyle.auto(
-                        android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT
-                    ) { dark },
+                    // Every screen starts with the red ledger header, so the status bar icons are always light.
+                    statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
                     navigationBarStyle = SystemBarStyle.auto(
-                        android.graphics.Color.argb(0xE6, 0xFF, 0xFF, 0xFF),
-                        android.graphics.Color.argb(0x80, 0x1B, 0x1B, 0x1B)
+                        android.graphics.Color.argb(0xE6, 0xF3, 0xEA, 0xDA),
+                        android.graphics.Color.argb(0xE6, 0x1E, 0x16, 0x12)
                     ) { dark }
                 )
                 onDispose { }
@@ -130,7 +129,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun windowColor(dark: Boolean): Int =
-        if (dark) android.graphics.Color.rgb(0x0D, 0x14, 0x13) else android.graphics.Color.rgb(0xF5, 0xF7, 0xF6)
+        if (dark) android.graphics.Color.rgb(0x16, 0x10, 0x0D) else android.graphics.Color.rgb(0xFB, 0xF6, 0xEC)
 
     companion object {
         const val EXTRA_OPEN_TODAY = "open_attendance_today"

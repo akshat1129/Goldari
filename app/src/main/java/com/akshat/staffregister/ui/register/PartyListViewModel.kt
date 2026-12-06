@@ -7,6 +7,7 @@ import com.akshat.staffregister.core.Dates
 import com.akshat.staffregister.data.repository.PartyDraft
 import com.akshat.staffregister.data.repository.toClearingLine
 import com.akshat.staffregister.domain.Clearing
+import com.akshat.staffregister.domain.LastActivity
 import com.akshat.staffregister.domain.PartyFilter
 import com.akshat.staffregister.domain.PartyListLogic
 import com.akshat.staffregister.domain.PartySort
@@ -37,7 +38,9 @@ data class PartyListUiState(
     /** Every party in both books, for the same-name warning. */
     val allParties: List<PartySummary> = emptyList(),
     /** Local parties with a sale not cleared more than 3 days after its date (scope 5.5). */
-    val overdueIds: Set<String> = emptySet()
+    val overdueIds: Set<String> = emptySet(),
+    /** The line under each party's name: what was written last and when (Phase U1). */
+    val lastActivity: Map<String, String> = emptyMap()
 )
 
 /** The Register (main book) or Local list. One instance per book. */
@@ -58,7 +61,12 @@ class PartyListViewModel(container: AppContainer, private val book: RegisterBook
         flowOf(emptySet())
     }
 
-    val uiState: StateFlow<PartyListUiState> = combine(repo.observeParties(), query, filter, sort, overdue) { all, q, f, s, od ->
+    private val marks = combine(overdue, repo.observeLatestEntries(book)) { od, latest ->
+        val today = Dates.today()
+        od to latest.mapValues { (_, e) -> LastActivity.describe(e.type, e.signedAmountPaise, e.entryDate, e.billNumber, today) }
+    }
+
+    val uiState: StateFlow<PartyListUiState> = combine(repo.observeParties(), query, filter, sort, marks) { all, q, f, s, (od, activity) ->
         val inBook = all.filter { it.book == book }
         val active = inBook.filter { !it.isArchived }
         PartyListUiState(
@@ -71,7 +79,8 @@ class PartyListViewModel(container: AppContainer, private val book: RegisterBook
             bookPartyCount = active.size,
             archivedCount = inBook.count { it.isArchived },
             allParties = all,
-            overdueIds = od
+            overdueIds = od,
+            lastActivity = activity
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PartyListUiState())
 

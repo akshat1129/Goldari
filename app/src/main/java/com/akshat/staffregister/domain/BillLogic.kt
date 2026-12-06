@@ -235,6 +235,16 @@ object BillMath {
 
 /** How quantities and rates are written on the cart and the bill. */
 object BillLabels {
+    /**
+     * The rubber stamp on a freshly generated bill (Phase U1): "PAID · CASH" or "PAID · UPI" when
+     * paid in full, "ON CREDIT" when nothing was paid, "PART PAID" otherwise.
+     */
+    fun stamp(paidMode: PaymentMode?, paidPaise: Long, creditPaise: Long): String = when {
+        creditPaise <= 0 && paidMode != null -> "PAID · " + paidMode.name
+        paidPaise <= 0 -> "ON CREDIT"
+        else -> "PART PAID"
+    }
+
     /** Thousandths as a plain decimal: 2500 -> "2.5", 1000 -> "1", 1417 -> "1.417". */
     fun decimal(milli: Long): String = BigDecimal(milli).movePointLeft(3).stripTrailingZeros().toPlainString()
 

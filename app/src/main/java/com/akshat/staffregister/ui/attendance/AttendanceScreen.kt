@@ -1,6 +1,22 @@
 package com.akshat.staffregister.ui.attendance
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.rememberCoroutineScope
+import com.akshat.staffregister.ui.common.LedgerRule
+import com.akshat.staffregister.ui.common.OutlinedButton
+import com.akshat.staffregister.ui.theme.LocalLedgerColors
+import com.akshat.staffregister.ui.theme.MoneyStyle
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
@@ -35,14 +51,14 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import com.akshat.staffregister.ui.common.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.akshat.staffregister.ui.common.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.akshat.staffregister.ui.common.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -112,10 +128,13 @@ fun AttendanceScreen(
 
     var showAdd by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     Scaffold(
         topBar = topBar,
-        bottomBar = bottomBar
+        bottomBar = bottomBar,
+        snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
         LazyColumn(
             Modifier.padding(padding).fillMaxSize(),
@@ -129,6 +148,29 @@ fun AttendanceScreen(
                     onNext = { vm.shiftDay(1) },
                     onPick = { showPicker = true }
                 )
+            }
+            if (state.rows.isNotEmpty()) {
+                item {
+                    DaySummary(
+                        state,
+                        onAllPresent = {
+                            vm.markAllPresent { date, changed ->
+                                if (changed.isEmpty()) return@markAllPresent
+                                scope.launch {
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    val people = changed.map { it.first }.distinct().size
+                                    val result = snackbarHostState.showSnackbar(
+                                        message = "Marked $people ${if (people == 1) "person" else "people"} present",
+                                        actionLabel = "Undo",
+                                        withDismissAction = true,
+                                        duration = SnackbarDuration.Long
+                                    )
+                                    if (result == SnackbarResult.ActionPerformed) vm.undoMarkAll(date, changed)
+                                }
+                            }
+                        }
+                    )
+                }
             }
             item { HeaderRow() }
             item {
@@ -196,19 +238,76 @@ fun AttendanceScreen(
     }
 }
 
+/**
+ * The day at a glance: how many are present and absent (and not marked yet), with "All present"
+ * to mark every half that is still blank in one tap (Phase U1). Marked halves are left alone.
+ */
+@Composable
+private fun DaySummary(state: AttendanceUiState, onAllPresent: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val lc = LocalLedgerColors.current
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = cs.surfaceContainer,
+        border = BorderStroke(1.dp, cs.outlineVariant),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        Row(Modifier.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                DayCount(state.presentCount, "Present", lc.moneyIn)
+                DayCount(state.absentCount, "Absent", lc.moneyOut)
+                if (state.unmarkedCount > 0) DayCount(state.unmarkedCount, "Not marked", cs.onSurfaceVariant)
+            }
+            OutlinedButton(
+                onClick = onAllPresent,
+                enabled = state.unmarkedCount > 0,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text("All present")
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayCount(count: Int, label: String, color: Color) {
+    Column {
+        AnimatedContent(
+            targetState = count,
+            transitionSpec = {
+                val up = targetState > initialState
+                (slideInVertically(tween(220)) { if (up) it else -it } + fadeIn(tween(220))) togetherWith
+                    (slideOutVertically(tween(220)) { if (up) -it else it } + fadeOut(tween(160)))
+            },
+            label = "dayCount"
+        ) { n ->
+            Text("$n", style = MoneyStyle.copy(fontSize = 26.sp), color = color, maxLines = 1)
+        }
+        Text(
+            label.uppercase(),
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.6.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
 @Composable
 private fun HeaderRow() {
-    val style = MaterialTheme.typography.labelSmall
+    val style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.6.sp)
     val color = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text("EMPLOYEE", Modifier.weight(1.2f), style = style, color = color)
-        Text("FIRST HALF", Modifier.weight(1f), style = style, color = color, textAlign = TextAlign.Center)
-        Text("SECOND HALF", Modifier.weight(1f), style = style, color = color, textAlign = TextAlign.Center)
-        Spacer(Modifier.width(48.dp))
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 14.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(end = 50.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("EMPLOYEE", Modifier.weight(1.2f), style = style, color = color, maxLines = 1)
+            Text("FIRST HALF", Modifier.weight(1f), style = style, color = color, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+            Text("SECOND HALF", Modifier.weight(1f), style = style, color = color, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+        }
+        Box(Modifier.fillMaxWidth().height(2.dp).background(MaterialTheme.colorScheme.primary))
     }
 }
 
@@ -221,21 +320,16 @@ private fun AttendanceRowCard(
 ) {
     val cs = MaterialTheme.colorScheme
     val walletTracker = rememberOriginTracker()
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = cs.surfaceContainer,
-        border = BorderStroke(1.dp, cs.outlineVariant),
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-    ) {
+    Column(modifier.fillMaxWidth()) {
         Row(
-            Modifier.padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 6.dp),
+            Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1.2f)) {
                 Text(
                     row.name,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -252,10 +346,11 @@ private fun AttendanceRowCard(
                 Icon(
                     Icons.Default.AccountBalanceWallet,
                     contentDescription = "Open ledger for ${row.name}",
-                    tint = cs.onSurfaceVariant
+                    tint = cs.primary
                 )
             }
         }
+        LedgerRule()
     }
 }
 
@@ -267,7 +362,7 @@ private fun AttendanceRowCard(
 private fun StatusChip(status: AttendanceStatus?, modifier: Modifier, onClick: () -> Unit) {
     val sc = LocalStatusColors.current
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(50)
     val targetBg: Color
     val targetFg: Color
     when (status) {
@@ -281,10 +376,19 @@ private fun StatusChip(status: AttendanceStatus?, modifier: Modifier, onClick: (
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.94f else 1f, tween(90), label = "chipPress")
+    // A change of mark lands like a small rubber stamp; the first showing (or a new date) does not.
+    val stamp = remember { Animatable(1f) }
+    var seen by remember { mutableStateOf(status) }
+    LaunchedEffect(status) {
+        if (status == seen) return@LaunchedEffect
+        seen = status
+        stamp.snapTo(1.12f)
+        stamp.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow))
+    }
     val dash = cs.outline
     Box(
         modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .graphicsLayer { scaleX = scale * stamp.value; scaleY = scale * stamp.value }
             .heightIn(min = 44.dp)
             .clip(shape)
             .background(bg)
@@ -292,7 +396,7 @@ private fun StatusChip(status: AttendanceStatus?, modifier: Modifier, onClick: (
                 if (dashAlpha > 0f) {
                     drawRoundRect(
                         color = dash.copy(alpha = dashAlpha),
-                        cornerRadius = CornerRadius(12.dp.toPx()),
+                        cornerRadius = CornerRadius(size.height / 2),
                         style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)))
                     )
                 }
@@ -308,7 +412,7 @@ private fun StatusChip(status: AttendanceStatus?, modifier: Modifier, onClick: (
         Text(
             status.cellLabel(),
             color = fg,
-            fontSize = if (status == null) 10.sp else 12.sp,
+            fontSize = if (status == null) 11.sp else 14.sp,
             fontWeight = if (status == null) FontWeight.Normal else FontWeight.SemiBold,
             textAlign = TextAlign.Center
         )

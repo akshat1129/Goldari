@@ -1,22 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Munim G icon (Phase U1): a gold seal with the rupee sign, as stamped on a ledger. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- First half of the day: solid -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,30A24,24 0,0 0,54 78Z" />
-    <!-- Second half: lighter -->
+        android:fillColor="#FFD4A24C"
+        android:pathData="M54,28a26,26 0,1 0,0.01 0z" />
     <path
-        android:fillColor="#73FFFFFF"
-        android:pathData="M54,30A24,24 0,0 1,54 78Z" />
-    <!-- Check mark across both halves -->
+        android:fillColor="#FF7F1D1D"
+        android:pathData="M54,31a23,23 0,1 0,0.01 0z" />
     <path
-        android:pathData="M43,55l8,8 16,-17"
-        android:strokeColor="#0B3D3A"
+        android:pathData="M54,34.5a19.5,19.5 0,1 0,0.01 0z"
+        android:strokeColor="#FFE9BC63"
+        android:strokeWidth="1.2" />
+    <path
+        android:pathData="M45.5,43.5H62.5M45.5,49.5H62.5M45.5,43.5H50.5C55.5,43.5 57.5,46.5 57.5,49.5C57.5,53 55,56 50,56H46.5L58,66.5"
+        android:strokeColor="#FFE9BC63"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:strokeWidth="5.5" />
+        android:strokeWidth="3.2" />
 </vector>

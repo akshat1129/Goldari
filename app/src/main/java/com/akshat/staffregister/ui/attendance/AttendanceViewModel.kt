@@ -29,6 +29,15 @@ data class AttendanceUiState(
     val isLoading: Boolean
 ) {
     val isToday: Boolean get() = date >= Dates.today()
+
+    /** Staff with at least one half Present. */
+    val presentCount: Int get() = rows.count { it.first == AttendanceStatus.PRESENT || it.second == AttendanceStatus.PRESENT }
+
+    /** Staff marked Absent for both halves. */
+    val absentCount: Int get() = rows.count { it.first == AttendanceStatus.ABSENT && it.second == AttendanceStatus.ABSENT }
+
+    /** Staff with a half still not marked; "All present" fills those halves. */
+    val unmarkedCount: Int get() = rows.count { it.first == null || it.second == null }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -75,6 +84,17 @@ class AttendanceViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setStatus(employeeId: String, half: Half, status: AttendanceStatus?, date: String = selectedDate.value) {
         viewModelScope.launch { attendance.setStatus(employeeId, date, half, status) }
+    }
+
+    /** Marks Present every half not yet marked on the shown date; [onDone] gets what changed, for Undo. */
+    fun markAllPresent(onDone: (date: String, changed: List<Pair<String, Half>>) -> Unit) {
+        val date = selectedDate.value
+        val ids = uiState.value.rows.map { it.employeeId }
+        viewModelScope.launch { onDone(date, attendance.markUnmarkedPresent(ids, date)) }
+    }
+
+    fun undoMarkAll(date: String, changed: List<Pair<String, Half>>) {
+        viewModelScope.launch { attendance.clearHalves(changed, date) }
     }
 
     fun addEmployee(name: String, dailyWagePaise: Long?, notes: String?) {

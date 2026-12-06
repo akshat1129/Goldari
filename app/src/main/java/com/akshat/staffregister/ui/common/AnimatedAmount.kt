@@ -1,6 +1,7 @@
 package com.akshat.staffregister.ui.common
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -15,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import com.akshat.staffregister.core.formatInr
+import com.akshat.staffregister.ui.theme.Fraunces
 import kotlin.math.roundToLong
 
 /** Values that arrive this soon after the screen appears are loading, so they are shown at once. */
@@ -44,11 +46,20 @@ fun AnimatedAmountText(
         }
         val start = shown
         progress.snapTo(0f)
-        progress.animateTo(1f, tween(700)) {
+        progress.animateTo(1f, tween(700, easing = FastOutSlowInEasing)) {
             shown = start + ((paise - start).toDouble() * value).roundToLong()
         }
         shown = paise
     }
 
-    Text(formatInr(shown), modifier = modifier, style = style, fontWeight = fontWeight, color = color)
+    // Money is always set in Fraunces with figures of equal width, so a rolling total doesn't jiggle.
+    Text(
+        formatInr(shown),
+        modifier = modifier,
+        style = style.copy(fontFamily = Fraunces, fontFeatureSettings = "tnum"),
+        fontWeight = fontWeight ?: style.fontWeight?.takeIf { it >= FontWeight.SemiBold } ?: FontWeight.SemiBold,
+        color = color,
+        maxLines = 1,
+        softWrap = false
+    )
 }

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Munim G icon (Phase U1): the red cloth of a bahi khata. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
@@ -13,8 +14,8 @@
                 android:startX="0"
                 android:startY="0"
                 android:type="linear">
-                <item android:color="#14B8A6" android:offset="0" />
-                <item android:color="#0B5D57" android:offset="1" />
+                <item android:color="#FF8E2424" android:offset="0" />
+                <item android:color="#FF5C1414" android:offset="1" />
             </gradient>
         </aapt:attr>
     </path>

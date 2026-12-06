@@ -60,7 +60,8 @@ The app has three parts, called *laterals*, each a tab in the bottom bar:
 │       ├── test/         Unit tests: business rules, backup format and validation
 │       └── androidTest/  Device tests: repositories, migrations, backup and restore on a real database
 ├── docs/
-│   └── ARCHITECTURE.md   How the code is organised and the rules it follows
+│   ├── ARCHITECTURE.md   How the code is organised and the rules it follows
+│   └── licenses/         Licences of the bundled fonts (SIL Open Font License)
 ├── gradle/               Version catalogue and Gradle wrapper
 └── build.gradle.kts, settings.gradle.kts
 ```
@@ -87,5 +88,6 @@ The app is built in small phases, each with its own tests:
 
 - **Done:** Attendance and staff wage ledger; Register (daily page, account books, settlements);
   optional PIN lock and Drive backup; the Billing price list; bills paid by cash, UPI or on
-  credit, with credit bills linked to the Register; receipt printing and bill images.
-- **Next:** a visual refresh of the whole app.
+  credit, with credit bills linked to the Register; receipt printing and bill images; editing a
+  recent bill; masking the register totals; a visual refresh of the whole app in the style of a
+  traditional red cloth-bound account book (*bahi khata*), with a new startup animation.

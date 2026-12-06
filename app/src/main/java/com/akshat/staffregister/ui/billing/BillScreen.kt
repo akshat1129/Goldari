@@ -23,7 +23,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.akshat.staffregister.ui.common.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -33,8 +33,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.akshat.staffregister.ui.common.TextButton
+import com.akshat.staffregister.ui.common.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -294,7 +294,7 @@ fun BillScreen(billId: String, onBack: () -> Unit, onOpenItems: () -> Unit = {})
 }
 
 /** Opens the share sheet with the bill's picture (WhatsApp or anywhere else, scope 10.3). */
-private fun shareImage(context: android.content.Context, file: File, number: Int) {
+internal fun shareImage(context: android.content.Context, file: File, number: Int) {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     val send = Intent(Intent.ACTION_SEND)
         .setType("image/png")

@@ -1,5 +1,13 @@
 package com.akshat.staffregister.ui.billing
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.unit.sp
+import com.akshat.staffregister.ui.common.LedgerRule
+import com.akshat.staffregister.ui.common.SectionHeading
+import com.akshat.staffregister.ui.theme.MoneyStyle
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
@@ -14,7 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.akshat.staffregister.ui.common.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -63,7 +71,12 @@ fun BillsTab(vm: BillsViewModel, onOpenBill: (String) -> Unit) {
                 }
             },
             singleLine = true,
-            shape = MaterialTheme.shapes.extraLarge,
+            shape = RoundedCornerShape(24.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedContainerColor = cs.surfaceContainer,
+                focusedContainerColor = cs.surfaceContainer,
+                unfocusedBorderColor = cs.outlineVariant
+            ),
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
         )
         if (!state.isSearching) {
@@ -84,23 +97,27 @@ fun BillsTab(vm: BillsViewModel, onOpenBill: (String) -> Unit) {
         ) { s ->
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                 item {
-                    val summary = when {
-                        s.isSearching -> when (s.rows.size) {
-                            0 -> "No bills match."
-                            1 -> "1 bill found"
-                            else -> "${s.rows.size} bills found"
+                    if (s.rows.isEmpty()) {
+                        val empty = when {
+                            s.isSearching -> "No bills match."
+                            s.isLoading -> ""
+                            else -> "No bills on this day."
                         }
-                        s.isLoading -> ""
-                        s.rows.isEmpty() -> "No bills on this day."
-                        else -> (if (s.dayCount == 1) "1 bill" else "${s.dayCount} bills") + " · " + formatInr(s.dayTotalPaise)
+                        Text(
+                            empty,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = cs.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp)
+                        )
+                    } else if (s.isSearching) {
+                        SectionHeading(if (s.rows.size == 1) "1 bill found" else "${s.rows.size} bills found")
+                    } else {
+                        SectionHeading(
+                            if (s.dayCount == 1) "1 bill" else "${s.dayCount} bills",
+                            trailing = formatInr(s.dayTotalPaise) + " in all"
+                        )
                     }
-                    Text(
-                        summary,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = cs.onSurfaceVariant,
-                        textAlign = if (s.rows.isEmpty()) TextAlign.Center else TextAlign.Start,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (s.rows.isEmpty()) 24.dp else 8.dp)
-                    )
                 }
                 items(s.rows, key = { it.id }) { row ->
                     BillRowCard(row, showDate = s.isSearching, onClick = { onOpenBill(row.id) })
@@ -123,17 +140,19 @@ private fun BillRowCard(row: BillRow, showDate: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val cancelled = row.status == BillStatus.CANCELLED
     val strike = if (cancelled) TextDecoration.LineThrough else null
-    Surface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.large,
-        color = cs.surfaceContainer,
-        border = BorderStroke(1.dp, cs.outlineVariant),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-    ) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+            Text(
+                "#${row.billNumber}",
+                style = MoneyStyle.copy(fontSize = 15.sp),
+                color = cs.primary,
+                textDecoration = strike,
+                maxLines = 1,
+                modifier = Modifier.widthIn(min = 44.dp)
+            )
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
                 Text(
-                    "#${row.billNumber}  " + (row.customerName ?: "Walk-in"),
+                    row.customerName ?: "Walk-in",
                     style = MaterialTheme.typography.titleMedium,
                     textDecoration = strike,
                     maxLines = 1,
@@ -150,15 +169,16 @@ private fun BillRowCard(row: BillRow, showDate: Boolean, onClick: () -> Unit) {
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     formatInr(row.totalPaise),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MoneyStyle.copy(fontSize = 19.sp),
                     textDecoration = strike,
-                    color = if (cancelled) cs.onSurfaceVariant else cs.onSurface
+                    color = if (cancelled) cs.onSurfaceVariant else cs.onSurface,
+                    maxLines = 1
                 )
                 BillLabels.settlement(row.paidMode, row.creditPaise).takeIf { it.isNotEmpty() }?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
             }
         }
+        LedgerRule()
     }
 }

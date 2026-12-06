@@ -49,6 +49,18 @@ backups (local and on Drive) unrecognised, so they stay as they are.
 The app is wired by hand in `AppContainer` (no dependency injection framework), created once in
 `StaffApp`.
 
+## Look and motion
+
+- **Theme** (`ui/theme/StaffTheme.kt`): one red, cream and gold palette for light and dark, read
+  by screens through `MaterialTheme` and `LocalLedgerColors`. Titles and money use the bundled
+  Fraunces font (`MoneyStyle`, with equal-width figures); everything else uses the bundled Inter.
+- **Shared pieces** (`ui/common`): screens use the wrappers in `Controls.kt` instead of Material's
+  buttons, chips and top bars, so every label stays on one line and every button reacts to a press.
+  `Ledger.kt` holds the section heading, the ruled line between rows and the glow on a new row.
+- **Remove animations:** Compose animations follow the phone's setting on their own; timed
+  sequences (the startup and the bill roll-out) check `rememberAnimationsOn()` and jump to their
+  last frame when animations are off.
+
 ## Data rules
 
 - **Money** is stored as whole paise in `Long` fields. Signed amounts carry their direction (for

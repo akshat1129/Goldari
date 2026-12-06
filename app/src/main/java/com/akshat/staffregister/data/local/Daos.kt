@@ -131,6 +131,15 @@ interface AuditDao {
 /** A party's balance: settled-today entries never count (see RegisterBalances). */
 data class PartyBalanceRow(val partyId: String, val balancePaise: Long)
 
+/** A party's latest register entry, for the line under its name in the lists. */
+data class LatestEntryRow(
+    val partyId: String,
+    val type: RegisterEntryType,
+    val signedAmountPaise: Long,
+    val entryDate: String,
+    val billNumber: Int?
+)
+
 /** Parties and register entries. */
 @Dao
 interface RegisterDao {
@@ -204,6 +213,20 @@ interface RegisterDao {
     /** Entries joined to this one: a discount let go with a payment, or the other half of a set-off. */
     @Query("SELECT * FROM register_entries WHERE pairedEntryId = :id")
     suspend fun entriesPairedTo(id: String): List<RegisterEntryEntity>
+
+    /**
+     * The latest entry of each active party in one book (Phase U1: the line under a party's name),
+     * with the number of the bill that made it, if any. Latest means the last in register order.
+     */
+    @Query(
+        "SELECT e.partyId AS partyId, e.type AS type, e.signedAmountPaise AS signedAmountPaise, " +
+            "e.entryDate AS entryDate, b.billNumber AS billNumber " +
+            "FROM register_entries e JOIN parties p ON p.id = e.partyId LEFT JOIN bills b ON b.id = e.billId " +
+            "WHERE p.book = :book AND p.isArchived = 0 AND e.rowid = (" +
+            "SELECT e2.rowid FROM register_entries e2 WHERE e2.partyId = e.partyId " +
+            "ORDER BY e2.entryDate DESC, e2.createdAt DESC, e2.rowid DESC LIMIT 1)"
+    )
+    fun observeLatestEntries(book: RegisterBook): Flow<List<LatestEntryRow>>
 
     /** Every entry of the active parties in one book, in register order (for the overdue check). */
     @Query(
