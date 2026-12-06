@@ -296,7 +296,9 @@ fun StaffNavHost(showPermissionPrompt: Boolean = true) {
                 arguments = listOf(navArgument("billId") { type = NavType.StringType })
             ) { backStackEntry ->
                 val id = backStackEntry.arguments?.getString("billId")
-                if (id != null) PinGate("Billing") { BillScreen(billId = id, onBack = { nav.popBackStack() }) }
+                if (id != null) PinGate("Billing") {
+                    BillScreen(billId = id, onBack = { nav.popBackStack() }, onOpenItems = { nav.navigate(Routes.ITEMS) })
+                }
             }
             composable(Routes.SETTINGS) {
                 SettingsScreen(

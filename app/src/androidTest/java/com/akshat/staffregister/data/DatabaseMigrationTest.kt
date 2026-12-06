@@ -10,6 +10,7 @@ import com.akshat.staffregister.data.local.PartyEntity
 import com.akshat.staffregister.data.local.RegisterEntryEntity
 import com.akshat.staffregister.data.local.StaffDatabase
 import com.akshat.staffregister.data.repository.BillRepository
+import com.akshat.staffregister.data.repository.EditResult
 import com.akshat.staffregister.domain.BillCustomer
 import com.akshat.staffregister.domain.BillPayment
 import com.akshat.staffregister.domain.Cart
@@ -24,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -56,7 +58,7 @@ class DatabaseMigrationTest {
         return JSONObject(text).getJSONObject("database")
     }
 
-    private val currentVersion = 6
+    private val currentVersion = 7
 
     /** Creates the tables, indices and Room bookkeeping of an old [version], then the shop's records. */
     private fun createDatabase(version: Int, extra: (SQLiteDatabase) -> Unit = {}) {
@@ -337,6 +339,50 @@ class DatabaseMigrationTest {
             // The unique index keeps one entry of each type per bill.
             val dup = db.registerDao().entriesForBill(saved.id).first().copy(id = "dup")
             assertTrue(runCatching { db.registerDao().insertEntry(dup) }.isFailure)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun upgradeFromVersion6KeepsCreditBillsAndAddsTheEditTime() = runBlocking {
+        createDatabase(6) { db ->
+            db.execSQL(
+                "INSERT INTO parties (id, name, type, book, phone, note, isArchived, createdAt, updatedAt, linkedPartyId) " +
+                    "VALUES ('p1', 'Ramesh Kumar', 'CUSTOMER', 'MAIN', NULL, NULL, 0, 1, 1, NULL)"
+            )
+            db.execSQL(
+                "INSERT INTO bills (id, billNumber, billDate, createdAt, updatedAt, partyId, customerName, subtotalPaise, discountPaise, " +
+                    "roundOffPaise, totalPaise, paidPaise, paidMode, creditPaise, creditBook, status, imagePath) " +
+                    "VALUES ('b1', 1, '2026-12-05', 3, 3, 'p1', 'Ramesh Kumar', 125000, 0, 0, 125000, 0, NULL, 125000, 'MAIN', 'ACTIVE', NULL)"
+            )
+            db.execSQL(
+                "INSERT INTO bill_lines (id, billId, lineNo, itemId, itemName, pricingUnit, packLabel, quantityMilli, ratePaise, amountPaise) " +
+                    "VALUES ('l1', 'b1', 1, NULL, 'Rice 25 kg bag', 'PACK', 'bag', 1000, 125000, 125000)"
+            )
+            db.execSQL(
+                "INSERT INTO register_entries (id, partyId, oneOffName, entryDate, type, signedAmountPaise, settledToday, note, createdAt, updatedAt, pairedEntryId, billId) " +
+                    "VALUES ('re1', 'p1', NULL, '2026-12-05', 'CREDIT_SALE', 125000, 0, 'Bill #1', 3, 3, NULL, 'b1')"
+            )
+        }
+        val db = Room.databaseBuilder(context, StaffDatabase::class.java, dbName).build()
+        try {
+            assertCurrentSchema(db)
+            val backup = db.backupDao()
+            assertEquals(2, backup.employees().size)
+            val bill = backup.bills().single()
+            assertNull(bill.editedAt)
+            assertEquals(125_000L, bill.creditPaise)
+            assertEquals("b1", backup.registerEntries().single().billId)
+            assertEquals(125_000L, db.registerDao().partyBalance("p1"))
+
+            // The upgraded credit bill can be edited: same number, its entry follows, the time is kept.
+            val line = CartLine(null, "Rice 25 kg bag", PricingUnit.PACK, "bag", 110_000, 1_000, 110_000)
+            val cart = Cart(BillCustomer.Party("p1", "Ramesh Kumar"), listOf(line))
+            val result = BillRepository(db).edit("b1", cart, BillPayment.Credit, "2026-12-06", now = 50)
+            assertEquals(1, (result as EditResult.Saved).bill.number)
+            assertEquals(50L, db.billDao().getBill("b1")!!.editedAt)
+            assertNotNull(db.registerDao().entriesForBill("b1").singleOrNull { it.signedAmountPaise == 110_000L })
+            assertEquals(110_000L, db.registerDao().partyBalance("p1"))
         } finally {
             db.close()
         }

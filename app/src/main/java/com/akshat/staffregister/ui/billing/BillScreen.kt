@@ -54,8 +54,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.akshat.staffregister.AppContainer
+import com.akshat.staffregister.core.Dates
 import com.akshat.staffregister.data.repository.toDoc
 import com.akshat.staffregister.domain.BillDoc
+import com.akshat.staffregister.domain.BillEditRules
+import com.akshat.staffregister.domain.model.BillStatus
 import com.akshat.staffregister.domain.BillOutputText
 import com.akshat.staffregister.domain.OutputAction
 import com.akshat.staffregister.domain.OutputMessage
@@ -119,15 +122,21 @@ class BillViewModel(container: AppContainer, private val billId: String) : ViewM
     }
 
     fun shareFile(onDone: (File?) -> Unit) = work { onDone(output.shareFile(billId)) }
+
+    /** After an edit is saved: the gallery image is drawn again (scope 9.5); nothing is printed. */
+    fun afterEdit(number: Int, onDone: (String) -> Unit) = work {
+        onDone(BillOutputText.afterEdit(number, output.afterEdit(billId)))
+    }
 }
 
 /**
  * One bill, drawn as it is printed (scope 9.4 and 10.2), with Reprint, Share and Save image again.
- * Bills are not edited; a wrong one is cancelled from the menu and stays in the list, struck through.
+ * A bill from the last 7 days can be edited from the menu (scope 9.5); any bill can be cancelled
+ * there, and then stays in the list, struck through.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BillScreen(billId: String, onBack: () -> Unit) {
+fun BillScreen(billId: String, onBack: () -> Unit, onOpenItems: () -> Unit = {}) {
     val context = LocalContext.current
     val container = rememberContainer()
     val vm: BillViewModel = viewModel(key = "bill-$billId", factory = SimpleFactory { BillViewModel(container, billId) })
@@ -137,7 +146,12 @@ fun BillScreen(billId: String, onBack: () -> Unit) {
     val snackbarHostState = remember { SnackbarHostState() }
     var menu by remember { mutableStateOf(false) }
     var confirmCancel by remember { mutableStateOf(false) }
+    /** Counts edits, so each one starts afresh; null while not editing. */
+    var editSession by remember { mutableStateOf<Int?>(null) }
+    var edits by remember { mutableStateOf(0) }
     val doc = state.doc
+    val canEdit = doc != null &&
+        BillEditRules.canEdit(if (doc.cancelled) BillStatus.CANCELLED else BillStatus.ACTIVE, doc.date, Dates.today())
 
     fun say(text: String, action: String? = null, onAction: (() -> Unit)? = null) {
         scope.launch {
@@ -155,6 +169,19 @@ fun BillScreen(billId: String, onBack: () -> Unit) {
         vm.reprint(d.number) { m: OutputMessage ->
             if (m.action == OutputAction.RETRY_PRINT) say(m.text, "Retry") { reprint(d) } else say(m.text)
         }
+    }
+
+    editSession?.let { session ->
+        EditBillPage(billId, session, onOpenItems) { saved ->
+            editSession = null
+            if (saved != null) {
+                say("Bill #${saved.number} changed. Saving its image…")
+                vm.afterEdit(saved.number) { message ->
+                    state.doc?.let { d -> say(message, "Reprint") { reprint(d) } } ?: say(message)
+                }
+            }
+        }
+        return
     }
 
     Scaffold(
@@ -184,6 +211,13 @@ fun BillScreen(billId: String, onBack: () -> Unit) {
                                     enabled = !state.busy,
                                     onClick = { menu = false; vm.saveImage(doc) { say(it) } }
                                 )
+                                if (canEdit) {
+                                    DropdownMenuItem(
+                                        text = { Text("Edit bill") },
+                                        enabled = !state.busy,
+                                        onClick = { menu = false; edits += 1; editSession = edits }
+                                    )
+                                }
                                 if (!doc.cancelled) {
                                     DropdownMenuItem(
                                         text = { Text("Cancel bill", color = cs.error) },
@@ -245,7 +279,7 @@ fun BillScreen(billId: String, onBack: () -> Unit) {
                 Text(
                     "The bill stays in the list, struck through, and is no longer counted in the day's total. " +
                         (if (doc.creditPaise > 0) "Its entries in ${doc.customerName ?: "the customer"}'s register account are removed. " else "") +
-                        "Bills cannot be changed: to correct one, cancel it and make a new bill."
+                        (if (canEdit) "To correct it instead, use Edit bill." else "A bill more than 7 days old can't be edited: to correct it, cancel it and make a new bill.")
                 )
             },
             confirmButton = {

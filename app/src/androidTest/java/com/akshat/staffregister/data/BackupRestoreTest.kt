@@ -245,6 +245,30 @@ class BackupRestoreTest {
         assertEquals(2_700_000L, db.registerDao().partyBalance("p1"))
     }
 
+    /** Phase B5: an edited bill keeps its edit time and its changed entries through a backup and restore. */
+    @Test fun version6BackupAndRestoreCarriesAnEditedBill() = runBlocking {
+        seedPhone()
+        seedItems()
+        val bills = BillRepository(db)
+        val cart = Cart(BillCustomer.Party("p1", "Sharma Stores"), listOf(riceLine))
+        val credit = bills.generate(cart, com.akshat.staffregister.domain.BillPayment.PartPaid(10_000, PaymentMode.UPI), "2026-12-05", now = 500)!!
+        val edit = bills.edit(credit.id, cart, com.akshat.staffregister.domain.BillPayment.Credit, "2026-12-06", now = 777)
+        assertTrue(edit is com.akshat.staffregister.data.repository.EditResult.Saved)
+        val text = com.akshat.staffregister.data.backup.BackupCodec.encode(repo.createSnapshot())
+        assertEquals(6, org.json.JSONObject(text).getInt("formatVersion"))
+        // Changed again after the backup: paid in cash, so the entries go.
+        bills.edit(credit.id, cart, com.akshat.staffregister.domain.BillPayment.Full(PaymentMode.CASH), "2026-12-06", now = 888)
+        assertTrue(db.registerDao().entriesForBill(credit.id).isEmpty())
+
+        repo.restore(repo.parseAndValidate(text))
+        val dao = db.backupDao()
+        val bill = dao.bills().single { it.id == credit.id }
+        assertEquals(777L, bill.editedAt)
+        assertEquals(0L, bill.paidPaise)
+        assertEquals(listOf(RegisterEntryType.CREDIT_SALE), dao.registerEntries().filter { it.billId == credit.id }.map { it.type })
+        assertEquals(2_700_000L + bill.totalPaise, db.registerDao().partyBalance("p1"))
+    }
+
     @Test fun anOlderFileKeepsTheCreditEntriesOfTheBillsItKeeps() = runBlocking {
         seedPhone()
         seedItems()

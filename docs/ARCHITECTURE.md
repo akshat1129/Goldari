@@ -61,7 +61,8 @@ The app is wired by hand in `AppContainer` (no dependency injection framework), 
 - **Exact quantities:** bill quantities are whole thousandths (grams, millilitres, or 1/1000 of a
   piece), and every rounding is half-up in whole paise.
 - **Linked records move together:** a credit bill and the register entries it makes are written
-  in one transaction and removed together when the bill is cancelled. Entries made by another
+  in one transaction, changed together when the bill is edited, and removed together when the
+  bill is cancelled. Entries made by another
   record (wage credits from attendance, register entries from bills) are read-only where they
   are shown and change only through the record that made them.
 
@@ -79,6 +80,7 @@ from its exported schema, filling it with records, and opening it with the curre
 | 4 | Item categories and items (the price list) |
 | 5 | Bills and bill lines |
 | 6 | The bill a register entry came from (credit and part-paid bills) |
+| 7 | The time a bill was last edited |
 
 ## Backup format
 
@@ -91,6 +93,7 @@ A backup is one JSON file with a format version and record counts for every tabl
 | 3 | Adds the item catalogue |
 | 4 | Adds bills |
 | 5 | Register entries carry the bill they came from |
+| 6 | Bills carry the time they were last edited |
 
 Older formats always restore. A file only replaces the parts it holds: restoring an older file
 leaves the newer parts on the phone (and their audit rows) as they are. Every file is validated

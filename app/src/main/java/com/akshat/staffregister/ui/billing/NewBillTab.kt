@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.akshat.staffregister.core.Dates
 import com.akshat.staffregister.core.formatInr
 import com.akshat.staffregister.core.formatInrExact
 import com.akshat.staffregister.data.repository.SavedBill
@@ -84,20 +85,23 @@ private fun BillCustomer.label(): String = BillLabels.customerName(this) ?: "Wal
 
 /**
  * The New bill tab (scope 9.1): the customer, the item search with category chips, the cart and
- * its totals, and Generate bill.
+ * its totals, and Generate bill. The same editor edits a saved bill (scope 9.5) when [vm] was made
+ * for one: the button then reads Save changes, and [onEdited] is called once the changes are saved.
  */
 @Composable
 fun NewBillTab(
     vm: NewBillViewModel,
     showMessage: (String, String?, (() -> Unit)?) -> Unit,
     onOpenBill: (String) -> Unit,
-    onOpenItems: () -> Unit
+    onOpenItems: () -> Unit,
+    onEdited: (SavedBill) -> Unit = {}
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val cs = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
     var dialog by remember { mutableStateOf<NewBillDialog?>(null) }
     val cart = state.cart
+    val editing = state.editing
 
     /** What happened to a new bill's image and print, with View or Retry. */
     fun showOutput(saved: SavedBill, message: OutputMessage) {
@@ -263,7 +267,7 @@ fun NewBillTab(
                     onClick = { focusManager.clearFocus(); tracker.mark(); dialog = NewBillDialog.Payment(tracker.windowCenter) },
                     enabled = state.cartError == null,
                     modifier = tracker.modifier
-                ) { Text("Generate bill") }
+                ) { Text(if (editing != null) "Save changes" else "Generate bill") }
             }
         }
     }
@@ -313,23 +317,35 @@ fun NewBillTab(
         is NewBillDialog.Payment -> PaymentDialog(
             totalPaise = state.totals.totalPaise,
             customerLabel = cart.customer.label(),
-            creditParty = (cart.customer as? BillCustomer.Party)?.let { c -> state.customers.firstOrNull { it.id == c.partyId && !it.isArchived } },
+            // An archived customer keeps a credit bill it already has (scope 9.5), but takes no new one.
+            creditParty = (cart.customer as? BillCustomer.Party)?.let { c ->
+                state.customers.firstOrNull { it.id == c.partyId && (!it.isArchived || it.id == editing?.creditPartyId) }
+            },
             startStep = d.step,
             saving = state.saving,
             origin = d.origin,
             onDismiss = { dialog = null },
             onChooseCustomer = { step -> dialog = NewBillDialog.Customer(d.origin, forCredit = step) },
             onPay = { payment ->
-                vm.generate(payment) { saved: SavedBill? ->
+                vm.save(payment) { outcome ->
                     dialog = null
-                    if (saved != null) {
-                        if (vm.printerChosen) showMessage("Bill #${saved.number} saved. Printing…", null, null)
-                        vm.finishBill(saved) { showOutput(saved, it) }
-                    } else {
-                        showMessage("The bill was not saved. The customer may have been removed: choose again.", null, null)
+                    when (outcome) {
+                        is SaveOutcome.Refused -> showMessage(outcome.message, null, null)
+                        is SaveOutcome.Saved -> {
+                            val saved = outcome.bill
+                            if (editing != null) {
+                                onEdited(saved)
+                            } else {
+                                if (vm.printerChosen) showMessage("Bill #${saved.number} saved. Printing…", null, null)
+                                vm.finishBill(saved) { showOutput(saved, it) }
+                            }
+                        }
                     }
                 }
-            }
+            },
+            dayLabel = editing?.let { if (it.billDate == Dates.today()) "today's daily page" else "the daily page of " + Dates.compact(it.billDate) }
+                ?: "today's daily page",
+            initial = editing?.payment
         )
     }
 }

@@ -19,6 +19,10 @@ object Dates {
 
     fun parse(workDate: String): LocalDate = LocalDate.parse(workDate)
 
+    /** The day of a timestamp as "YYYY-MM-DD", in the phone's time zone. */
+    fun dateOf(millis: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        Instant.ofEpochMilli(millis).atZone(zone).toLocalDate().toString()
+
     /** (startInclusive, endExclusive) as work-date strings for range queries. */
     fun monthBounds(month: YearMonth): Pair<String, String> =
         month.atDay(1).toString() to month.plusMonths(1).atDay(1).toString()

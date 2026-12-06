@@ -303,7 +303,9 @@ data class BillDoc(
     val paidPaise: Long,
     val cancelled: Boolean,
     /** The part left on credit (Phase B4). */
-    val creditPaise: Long = 0
+    val creditPaise: Long = 0,
+    /** When the bill was last edited, e.g. "6 Dec, 4:40 PM" (Phase B5); null if never edited. */
+    val edited: String? = null
 )
 
 /**
@@ -321,6 +323,8 @@ object BillLayout {
         out += BillPrint.header(shop, width)
         if (doc.cancelled) out += PrintLine(center("*** CANCELLED ***", width), PrintStyle.BOLD)
         plain(spread("Bill #${doc.number}", dateLabel(doc.date), width))
+        // An edited bill says so, so a reprint never passes for the first copy (scope 9.5).
+        doc.edited?.let { plain(wrap("Edited $it", width)) }
         plain(spread("Customer: " + (doc.customerName ?: "Walk-in"), doc.time, width))
         out += BillPrint.rule(width)
         doc.lines.forEach { line ->

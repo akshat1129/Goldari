@@ -37,9 +37,11 @@ import org.json.JSONObject
  *      phone's bills as they are.
  *  5 - a register entry made by a credit or part-paid bill carries "billId". Phase B4.
  *      The field is optional, so format 4 files read exactly as before.
+ *  6 - a bill carries "editedAt", the time of its latest edit. Phase B5. The field is
+ *      optional, so format 5 and older files restore their bills with no edit mark.
  */
 object BackupCodec {
-    const val FORMAT_VERSION = 5
+    const val FORMAT_VERSION = 6
     /** Kept from the app's first name (Staff Register) so every existing backup still restores. */
     const val APP_ID = "staff-register"
 
@@ -190,7 +192,7 @@ object BackupCodec {
         .put("subtotalPaise", b.subtotalPaise).put("discountPaise", b.discountPaise)
         .put("roundOffPaise", b.roundOffPaise).put("totalPaise", b.totalPaise).put("paidPaise", b.paidPaise)
         .putOpt("paidMode", b.paidMode?.name).put("creditPaise", b.creditPaise).putOpt("creditBook", b.creditBook?.name)
-        .put("status", b.status.name).putOpt("imagePath", b.imagePath)
+        .put("status", b.status.name).putOpt("imagePath", b.imagePath).putOpt("editedAt", b.editedAt)
 
     private fun billLineJson(l: BillLineEntity) = JSONObject()
         .put("id", l.id).put("billId", l.billId).put("lineNo", l.lineNo).putOpt("itemId", l.itemId)
@@ -264,7 +266,8 @@ object BackupCodec {
         roundOffPaise = o.getLong("roundOffPaise"), totalPaise = o.getLong("totalPaise"), paidPaise = o.getLong("paidPaise"),
         paidMode = o.stringOrNull("paidMode")?.let { PaymentMode.valueOf(it) },
         creditPaise = o.getLong("creditPaise"), creditBook = o.stringOrNull("creditBook")?.let { RegisterBook.valueOf(it) },
-        status = BillStatus.valueOf(o.getString("status")), imagePath = o.stringOrNull("imagePath")
+        status = BillStatus.valueOf(o.getString("status")), imagePath = o.stringOrNull("imagePath"),
+        editedAt = o.longOrNull("editedAt")
     )
 
     private fun billLine(o: JSONObject) = BillLineEntity(

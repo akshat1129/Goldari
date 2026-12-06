@@ -52,6 +52,10 @@ object BillOutputText {
         return OutputMessage((listOf(head) + problems).joinToString(" "), action)
     }
 
+    /** After an edit is saved (scope 9.5). The image may not have been redrawn. */
+    fun afterEdit(number: Int, image: ImageResult): String =
+        (listOf("Bill #$number changed.") + listOfNotNull(imageProblem(image))).joinToString(" ")
+
     /** After Reprint or Retry. */
     fun afterPrint(number: Int, print: PrintResult): OutputMessage = when (print) {
         PrintResult.PRINTED -> OutputMessage("Bill #$number printed.", null)

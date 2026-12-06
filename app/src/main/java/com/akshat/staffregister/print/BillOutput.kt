@@ -65,6 +65,15 @@ class BillOutput(
     /** Save image again: saves even when automatic saving is off. */
     suspend fun saveImage(billId: String): ImageResult = inBackground { saveNow(billId) }
 
+    /**
+     * After a bill is edited (scope 9.5): its image is drawn again over the old one when image saving
+     * is on, or when the bill already has an image. Nothing is printed: the bill screen offers Reprint.
+     */
+    suspend fun afterEdit(billId: String): ImageResult = inBackground {
+        val bill = bills.getBill(billId)
+        if (settings.state.value.saveImages || bill?.imagePath != null) saveNow(billId) else ImageResult.OFF
+    }
+
     /** After a bill is cancelled, its image in the gallery (if any) is redrawn marked cancelled. */
     suspend fun afterCancel(billId: String) {
         inBackground {

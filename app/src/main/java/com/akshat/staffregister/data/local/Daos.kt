@@ -270,7 +270,9 @@ data class BillRow(
     val paidMode: PaymentMode?,
     val creditPaise: Long,
     val status: BillStatus,
-    val lineCount: Int
+    val lineCount: Int,
+    /** Set once the bill has been edited (Phase B5). */
+    val editedAt: Long? = null
 )
 
 @Dao
@@ -295,21 +297,25 @@ interface BillDao {
     @Query("SELECT * FROM bill_lines WHERE billId = :billId ORDER BY lineNo")
     suspend fun lines(billId: String): List<BillLineEntity>
 
+    /** An edit replaces all of a bill's lines (Phase B5). */
+    @Query("DELETE FROM bill_lines WHERE billId = :billId")
+    suspend fun deleteLines(billId: String)
+
     @Query("SELECT MAX(billNumber) FROM bills")
     suspend fun maxBillNumber(): Int?
 
     @Query(
         "SELECT id, billNumber, billDate, createdAt, customerName, totalPaise, paidMode, creditPaise, status, " +
-            "(SELECT COUNT(*) FROM bill_lines WHERE billId = bills.id) AS lineCount " +
-            "FROM bills WHERE billDate = :date ORDER BY billNumber DESC"
+            "(SELECT COUNT(*) FROM bill_lines WHERE billId = bills.id) AS lineCount, " +
+            "editedAt FROM bills WHERE billDate = :date ORDER BY billNumber DESC"
     )
     fun observeBillsOn(date: String): Flow<List<BillRow>>
 
     /** Every bill, newest first; the Bills tab's search filters these. */
     @Query(
         "SELECT id, billNumber, billDate, createdAt, customerName, totalPaise, paidMode, creditPaise, status, " +
-            "(SELECT COUNT(*) FROM bill_lines WHERE billId = bills.id) AS lineCount " +
-            "FROM bills ORDER BY billNumber DESC"
+            "(SELECT COUNT(*) FROM bill_lines WHERE billId = bills.id) AS lineCount, " +
+            "editedAt FROM bills ORDER BY billNumber DESC"
     )
     fun observeAllBills(): Flow<List<BillRow>>
 }

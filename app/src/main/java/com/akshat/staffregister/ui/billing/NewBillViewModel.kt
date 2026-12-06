@@ -4,8 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.akshat.staffregister.AppContainer
 import com.akshat.staffregister.core.Dates
+import com.akshat.staffregister.data.repository.EditResult
 import com.akshat.staffregister.data.repository.PartyDraft
 import com.akshat.staffregister.data.repository.SavedBill
+import com.akshat.staffregister.data.repository.payment
+import com.akshat.staffregister.data.repository.toCart
+import com.akshat.staffregister.domain.BillEditRules
 import com.akshat.staffregister.domain.BillCustomer
 import com.akshat.staffregister.domain.BillMath
 import com.akshat.staffregister.domain.BillPayment
@@ -45,22 +49,43 @@ data class NewBillUiState(
     val listPrices: Map<String, Long> = emptyMap(),
     val customers: List<PartySummary> = emptyList(),
     val recentPartyIds: List<String> = emptyList(),
-    val saving: Boolean = false
+    val saving: Boolean = false,
+    /** Set while an existing bill is being edited (scope 9.5); null on the New bill tab. */
+    val editing: EditingBill? = null
 ) {
     val isPicking: Boolean get() = query.isNotBlank() || filter != CategoryFilter.All
 }
 
 /**
+ * The bill being edited: its number, date and how it was paid before the edit. [creditPartyId] is the
+ * customer it was on credit to, who may keep it even if archived since.
+ */
+data class EditingBill(val number: Int, val billDate: String, val payment: BillPayment, val creditPartyId: String? = null)
+
+/** What came of Generate bill or Save changes. */
+sealed interface SaveOutcome {
+    data class Saved(val bill: SavedBill) : SaveOutcome
+    /** Nothing was saved; [message] says why. */
+    data class Refused(val message: String) : SaveOutcome
+}
+
+/**
  * The New bill tab (scope 9.1). The cart lives here and is written to preferences on every change,
  * so a bill left halfway is still there when the app is opened again.
+ *
+ * With [editBillId] the same editor edits a saved bill instead (scope 9.5): its cart is loaded from
+ * the bill and kept in memory only, so the New bill tab's own cart is never touched.
  */
-class NewBillViewModel(container: AppContainer) : ViewModel() {
+class NewBillViewModel(container: AppContainer, private val editBillId: String? = null) : ViewModel() {
     private val bills = container.billRepository
     private val register = container.registerRepository
     private val output = container.billOutput
     private val outputSettings = container.billingSettings
     private val store = container.cartStore
-    private val cart = MutableStateFlow(store.load())
+    private val cart = MutableStateFlow(if (editBillId == null) store.load() else Cart())
+    private val editing = MutableStateFlow<EditingBill?>(null)
+    /** The bill as it was when the edit began, to tell whether anything was changed. */
+    private var original: Cart? = null
     private val query = MutableStateFlow("")
     private val filter = MutableStateFlow<CategoryFilter>(CategoryFilter.All)
     private val saving = MutableStateFlow(false)
@@ -99,11 +124,31 @@ class NewBillViewModel(container: AppContainer) : ViewModel() {
                 recentPartyIds = recent
             )
         }.combine(saving) { s, busy -> s.copy(saving = busy) }
+            .combine(editing) { s, e -> s.copy(editing = e) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NewBillUiState(cart = cart.value))
+
+    init {
+        if (editBillId != null) {
+            viewModelScope.launch {
+                val bill = bills.getBill(editBillId) ?: return@launch
+                val loaded = bill.toCart(bills.lines(editBillId))
+                original = loaded
+                cart.value = loaded
+                editing.value = EditingBill(
+                    bill.billNumber, bill.billDate, bill.payment(),
+                    creditPartyId = bill.partyId.takeIf { bill.creditPaise > 0 }
+                )
+            }
+        }
+    }
+
+    /** Something was changed since the edit began. */
+    val hasChanges: Boolean get() = original != null && cart.value != original
 
     private fun change(block: (Cart) -> Cart) {
         cart.update(block)
-        store.save(cart.value)
+        // Only the New bill tab's cart is kept; an edit stays in memory until it is saved or left.
+        if (editBillId == null) store.save(cart.value)
     }
 
     fun setQuery(value: String) { query.value = value }
@@ -154,20 +199,34 @@ class NewBillViewModel(container: AppContainer) : ViewModel() {
     fun restore(old: Cart) = change { old }
 
     /**
-     * Saves the bill, settled by [payment], dated today; a credit bill also writes its register
-     * entries. On success the cart is emptied.
+     * New bill: saves the cart as a bill settled by [payment], dated today (a credit bill also writes
+     * its register entries), and empties the cart. Editing: saves the changes to the bill (scope 9.5).
      */
-    fun generate(payment: BillPayment, onDone: (SavedBill?) -> Unit) {
+    fun save(payment: BillPayment, onDone: (SaveOutcome) -> Unit) {
         if (saving.value) return
         saving.value = true
         viewModelScope.launch {
-            val saved = try {
-                bills.generate(cart.value, payment, Dates.today())
+            val outcome = try {
+                if (editBillId == null) {
+                    bills.generate(cart.value, payment, Dates.today())
+                        ?.let { SaveOutcome.Saved(it) }
+                        ?: SaveOutcome.Refused("The bill was not saved. The customer may have been removed: choose again.")
+                } else {
+                    when (val r = bills.edit(editBillId, cart.value, payment, Dates.today())) {
+                        is EditResult.Saved -> SaveOutcome.Saved(r.bill)
+                        EditResult.NotEditable -> SaveOutcome.Refused("This bill can no longer be edited: it is cancelled or more than 7 days old.")
+                        EditResult.Invalid -> SaveOutcome.Refused("The changes were not saved. Check the items and the payment.")
+                        EditResult.CustomerGone -> SaveOutcome.Refused("The changes were not saved. The customer may have been removed: choose again.")
+                        is EditResult.Blocked -> SaveOutcome.Refused(BillEditRules.message(r.block, r.customerName))
+                    }
+                }
             } finally {
                 saving.value = false
             }
-            if (saved != null) change { Cart() }
-            onDone(saved)
+            if (outcome is SaveOutcome.Saved) {
+                if (editBillId == null) change { Cart() } else original = cart.value
+            }
+            onDone(outcome)
         }
     }
 

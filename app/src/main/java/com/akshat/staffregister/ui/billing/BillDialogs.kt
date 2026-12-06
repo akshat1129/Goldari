@@ -269,7 +269,11 @@ fun PaymentDialog(
     origin: Offset?,
     onDismiss: () -> Unit,
     onChooseCustomer: (PaymentStep) -> Unit,
-    onPay: (BillPayment) -> Unit
+    onPay: (BillPayment) -> Unit,
+    /** Which daily page the credit goes on: "today's daily page", or the bill's own day for an edit. */
+    dayLabel: String = "today's daily page",
+    /** How the bill was paid before an edit, to fill in the part payment (scope 9.5). */
+    initial: BillPayment? = null
 ) {
     val cs = MaterialTheme.colorScheme
     var step by remember { mutableStateOf(startStep) }
@@ -328,7 +332,7 @@ fun PaymentDialog(
                         TextButton(onClick = { step = PaymentStep.CHOOSE }) { Text("Back") }
                     }
                 } else if (!partPaid) {
-                    CreditDestination(creditParty, totalPaise)
+                    CreditDestination(creditParty, totalPaise, dayLabel)
                     Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { onChooseCustomer(step) }) { Text("Change customer") }
                         Spacer(Modifier.weight(1f))
@@ -337,7 +341,10 @@ fun PaymentDialog(
                         Button(onClick = { onPay(BillPayment.Credit) }, enabled = !saving) { Text("Save on credit") }
                     }
                 } else {
-                    PartPaidForm(totalPaise, creditParty, saving, onBack = { step = PaymentStep.CHOOSE }, onChangeCustomer = { onChooseCustomer(step) }, onPay = onPay)
+                    PartPaidForm(
+                        totalPaise, creditParty, saving, dayLabel, initial as? BillPayment.PartPaid,
+                        onBack = { step = PaymentStep.CHOOSE }, onChangeCustomer = { onChooseCustomer(step) }, onPay = onPay
+                    )
                 }
             }
         }
@@ -346,7 +353,7 @@ fun PaymentDialog(
 
 /** "On credit: ₹250. Goes on today's daily page, in Ramesh Kumar's account in the Main register." */
 @Composable
-private fun CreditDestination(party: PartySummary, creditPaise: Long) {
+private fun CreditDestination(party: PartySummary, creditPaise: Long, dayLabel: String) {
     val cs = MaterialTheme.colorScheme
     Surface(shape = MaterialTheme.shapes.large, color = cs.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -355,7 +362,7 @@ private fun CreditDestination(party: PartySummary, creditPaise: Long) {
             Column {
                 Text("On credit: ${formatInr(creditPaise)}", fontWeight = FontWeight.SemiBold, color = cs.onSecondaryContainer)
                 Text(
-                    "Goes on today's daily page, in ${party.name}'s account in the ${party.book.label()}.",
+                    "Goes on $dayLabel, in ${party.name}'s account in the ${party.book.label()}.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = cs.onSecondaryContainer
                 )
@@ -369,12 +376,14 @@ private fun PartPaidForm(
     totalPaise: Long,
     party: PartySummary,
     saving: Boolean,
+    dayLabel: String,
+    initial: BillPayment.PartPaid?,
     onBack: () -> Unit,
     onChangeCustomer: () -> Unit,
     onPay: (BillPayment) -> Unit
 ) {
-    var text by remember { mutableStateOf("") }
-    var mode by remember { mutableStateOf(PaymentMode.CASH) }
+    var text by remember { mutableStateOf(initial?.let { paiseToInput(it.paidPaise) } ?: "") }
+    var mode by remember { mutableStateOf(initial?.mode ?: PaymentMode.CASH) }
     var showError by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -406,7 +415,7 @@ private fun PartPaidForm(
     }
     Spacer(Modifier.height(12.dp))
     val rest = if (paid != null && paid in 1 until totalPaise) totalPaise - paid else totalPaise
-    CreditDestination(party, rest)
+    CreditDestination(party, rest, dayLabel)
     Text(
         "The register gets the Credit sale for the full ${formatInr(totalPaise)} and a Payment received for the part paid.",
         style = MaterialTheme.typography.bodySmall,

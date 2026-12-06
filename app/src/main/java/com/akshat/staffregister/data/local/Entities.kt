@@ -205,7 +205,8 @@ data class ItemEntity(
  * totals are a copy of what was printed. [customerName] is copied too (null for a walk-in), so a
  * renamed or deleted party never changes an old bill; [partyId] only links a saved party.
  * [creditPaise] is the part left on credit and [creditBook] the register it went to (Phase B4);
- * [paidMode] is empty when nothing was paid. [imagePath] is filled from Phase B3.
+ * [paidMode] is empty when nothing was paid. [imagePath] is filled from Phase B3. [editedAt] is the
+ * time of the latest edit (Phase B5, database version 7); empty until the bill is first edited.
  */
 @Entity(
     tableName = "bills",
@@ -233,7 +234,8 @@ data class BillEntity(
     val creditPaise: Long = 0,
     val creditBook: RegisterBook? = null,
     val status: BillStatus = BillStatus.ACTIVE,
-    val imagePath: String? = null
+    val imagePath: String? = null,
+    val editedAt: Long? = null
 )
 
 /**

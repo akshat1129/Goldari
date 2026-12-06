@@ -142,7 +142,7 @@ private fun BillRowCard(row: BillRow, showDate: Boolean, onClick: () -> Unit) {
                 val when_ = if (showDate) Dates.shortDisplay(row.billDate) + ", " + billTime(row.createdAt) else billTime(row.createdAt)
                 val items = if (row.lineCount == 1) "1 item" else "${row.lineCount} items"
                 Text(
-                    listOfNotNull(when_, items, if (cancelled) "Cancelled" else null).joinToString(" · "),
+                    listOfNotNull(when_, items, if (row.editedAt != null) "Edited" else null, if (cancelled) "Cancelled" else null).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (cancelled) cs.error else cs.onSurfaceVariant
                 )
