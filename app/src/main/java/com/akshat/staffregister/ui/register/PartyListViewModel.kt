@@ -79,6 +79,13 @@ class PartyListViewModel(container: AppContainer, private val book: RegisterBook
     fun setFilter(value: PartyFilter) { filter.value = value }
     fun toggleSort() { sort.value = if (sort.value == PartySort.NAME) PartySort.BALANCE else PartySort.NAME }
 
+    private val registerSettings = container.registerSettings
+
+    /** Shared by the Register and Local pages: the container holds one RegisterSettings. */
+    val totalsMasked: StateFlow<Boolean> = registerSettings.totalsMasked
+
+    fun toggleTotalsMasked() = registerSettings.toggleTotalsMasked()
+
     fun addParty(draft: PartyDraft, opening: OpeningBalance?, linkTo: String? = null, onAdded: (String?) -> Unit = {}) {
         viewModelScope.launch {
             onAdded(

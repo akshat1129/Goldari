@@ -1,5 +1,6 @@
 package com.akshat.staffregister.ui.register
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,8 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -62,6 +65,7 @@ fun PartyListPage(book: RegisterBook, onOpenParty: (String) -> Unit, onOpenArchi
         factory = SimpleFactory { PartyListViewModel(container, book) }
     )
     val state by vm.uiState.collectAsStateWithLifecycle()
+    val masked by vm.totalsMasked.collectAsStateWithLifecycle()
     var showAdd by remember { mutableStateOf(false) }
     val addTracker = rememberOriginTracker()
     val cs = MaterialTheme.colorScheme
@@ -108,9 +112,19 @@ fun PartyListPage(book: RegisterBook, onOpenParty: (String) -> Unit, onOpenArchi
                     border = BorderStroke(1.dp, cs.outlineVariant),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    Row(Modifier.padding(16.dp)) {
-                        TotalColumn("To receive", state.totals.toReceivePaise, Modifier.weight(1f))
-                        TotalColumn("To pay", state.totals.toPayPaise, Modifier.weight(1f))
+                    Row(
+                        Modifier.padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TotalColumn("To receive", state.totals.toReceivePaise, masked, Modifier.weight(1f))
+                        TotalColumn("To pay", state.totals.toPayPaise, masked, Modifier.weight(1f))
+                        IconButton(onClick = vm::toggleTotalsMasked) {
+                            Icon(
+                                if (masked) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (masked) "Show totals" else "Hide totals",
+                                tint = cs.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -164,11 +178,23 @@ fun PartyListPage(book: RegisterBook, onOpenParty: (String) -> Unit, onOpenArchi
     }
 }
 
+/** One total on the card. When [masked], the amount is replaced by [RegisterSettings.MASKED_AMOUNT]. */
 @Composable
-private fun TotalColumn(label: String, paise: Long, modifier: Modifier) {
+private fun TotalColumn(label: String, paise: Long, masked: Boolean, modifier: Modifier) {
     Column(modifier) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        AnimatedAmountText(paise, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Crossfade(targetState = masked, label = "total-mask") { hide ->
+            if (hide) {
+                Text(
+                    RegisterSettings.MASKED_AMOUNT,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                AnimatedAmountText(paise, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            }
+        }
     }
 }
 
