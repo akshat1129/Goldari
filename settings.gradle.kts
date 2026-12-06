@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Staff Register"
+rootProject.name = "Munim G"
 include(":app")

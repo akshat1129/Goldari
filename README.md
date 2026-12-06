@@ -1,8 +1,13 @@
-# Staff Register
+# Munim G
 
 An offline-first Android app that helps a small shop replace its paper books.
 It is built around how the shop already works on paper, so nothing has to be relearned,
 and it adds only what the shop actually needs.
+
+The name comes from the *munim*, the accountant of a traditional trading house, who kept the
+books, paid the staff and wrote the bills. The app was first called *Staff Register*, when it
+only did attendance. Its package name, database file and backup file names keep that old name,
+so existing installs and backups carry over unchanged.
 
 ## The idea
 

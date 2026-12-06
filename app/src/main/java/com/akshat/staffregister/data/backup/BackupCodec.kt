@@ -40,6 +40,7 @@ import org.json.JSONObject
  */
 object BackupCodec {
     const val FORMAT_VERSION = 5
+    /** Kept from the app's first name (Staff Register) so every existing backup still restores. */
     const val APP_ID = "staff-register"
 
     fun encode(s: BackupSnapshot): String {
@@ -85,7 +86,7 @@ object BackupCodec {
         }
         try {
             if (root.optString("app") != APP_ID) {
-                throw BackupFormatException("This file is not a Staff Register backup.")
+                throw BackupFormatException("This file is not a Munim G backup.")
             }
             val version = root.getInt("formatVersion")
             if (version < 1) throw BackupFormatException("The backup file is damaged or incomplete.")

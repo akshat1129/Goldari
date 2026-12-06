@@ -25,6 +25,12 @@ data/local (Room entities and DAOs)  ◄──  data/backup (backup file, restor
 
 Everything lives under `app/src/main/java/com/akshat/staffregister/`.
 
+The app is shown as *Munim G*, but its identifiers keep the original name *Staff Register*:
+the application id `com.akshat.staffregister`, the database file `staff_register.db`, the
+backup's `"app": "staff-register"` field and the `staff-register-backup-*.json` file names.
+Changing any of them would make an update install as a different app, or make existing
+backups (local and on Drive) unrecognised, so they stay as they are.
+
 | Package | Contents |
 |---|---|
 | `core` | Dates (`YYYY-MM-DD` strings) and money (paise formatting and parsing). |
